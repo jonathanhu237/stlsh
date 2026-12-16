@@ -15,3 +15,10 @@ find_package(Eigen3 REQUIRED NO_MODULE)
 find_library(MPFR_LIBRARY mpfr REQUIRED)
 find_library(GMP_LIBRARY gmp REQUIRED)
 add_compile_options(-march=${STLSH_ARCH} -Wall -Wextra)
+
+# Programs: the generator of the threshold tables.
+add_executable(make_tables tools/make_tables.cc)
+target_link_libraries(make_tables PRIVATE OpenMP::OpenMP_CXX ${MPFR_LIBRARY} ${GMP_LIBRARY})
+
+enable_testing()
+add_test(NAME tables COMMAND make_tables ${CMAKE_BINARY_DIR}/test-tables --alpha 0.1 count128 count384 count512)
