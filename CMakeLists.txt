@@ -16,6 +16,11 @@ find_library(MPFR_LIBRARY mpfr REQUIRED)
 find_library(GMP_LIBRARY gmp REQUIRED)
 add_compile_options(-march=${STLSH_ARCH} -Wall -Wextra)
 
+# The library: the index and the search with a guarantee.
+add_library(stlsh STATIC src/index.cc)
+target_include_directories(stlsh PUBLIC include)
+target_link_libraries(stlsh PUBLIC OpenMP::OpenMP_CXX PRIVATE Eigen3::Eigen)
+
 # Programs: the generator of the threshold tables.
 add_executable(make_tables tools/make_tables.cc)
 target_link_libraries(make_tables PRIVATE OpenMP::OpenMP_CXX ${MPFR_LIBRARY} ${GMP_LIBRARY})
