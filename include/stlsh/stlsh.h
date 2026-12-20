@@ -46,4 +46,47 @@ class Index {
   std::unique_ptr<Data> data_;
 };
 
+// A pair that a query can choose: the t strongest of the first m directions.
+struct Pair {
+  int m, t;
+};
+
+struct SearchOptions {
+  int k = 50;
+  int alpha_ppm = 10000;  // the level alpha in millionths, one of the levels of the tables
+  std::string tables;     // folder that make_tables wrote
+  // The pairs. Empty: every m in {512, 1024, 2048, 4096} and t in {128, 192, 256, 384, 512, 768, 1024} with 2 t <= m <= M.
+  std::vector<Pair> pairs;
+
+  // For the ablation study. The defaults are the method.
+  std::string law = "count";  // the test: count (exact, randomized), hoeff, kl (Hoeffding and Chernoff bounds), ord (the first t directions)
+  bool randomized = true;     // false: the exact test without randomization
+  bool int8_bound = true;     // false: no int8 lower bound before the exact distance
+  bool by_bound = false;      // true: after the opening, the points are sorted by their bounds and visited in this order
+};
+
+struct Statistics {
+  int m = 0, t = 0;    // the pair that the query chose
+  long passed = 0;     // points that the test kept
+  long distances = 0;  // points whose exact distance was computed, in full or up to the first partial sum above the radius
+};
+
+// Holds the buffers of one thread. Several searchers can share an index.
+class Searcher {
+ public:
+  Searcher(const Index& index, const SearchOptions& options);
+  ~Searcher();
+  Searcher(Searcher&&) noexcept;
+
+  // The k nearest points found, nearest first.
+  std::vector<Neighbor> Search(const float* query, Statistics* statistics = nullptr);
+
+  // Tests: the points that the test of the last query keeps at the squared radius r2, by a plain loop over all signs.
+  std::vector<uint32_t> KeptBySlowTest(double r2) const;
+
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
+
 }  // namespace stlsh
