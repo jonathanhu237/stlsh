@@ -1,0 +1,17 @@
+{
+  "scan": ["STLSH research/scan_time.cc", "c6f518ca695c993c981022e3416c7acfdf2962d3"],
+  "hnsw": ["https://github.com/nmslib/hnswlib", "3f3429661187e4c24a490a0f148fc6bc89042b3d"],
+  "pqr": ["STLSH research/pqr_time.cc", "c6f518ca695c993c981022e3416c7acfdf2962d3"],
+  "detlsh": ["https://github.com/WeiJiuQi/DET-LSH", "f54bcddbae2f88f8ab56c59d82bda486f6accf8e"],
+  "pdetlsh": ["https://github.com/WeiJiuQi/DET-LSH", "f54bcddbae2f88f8ab56c59d82bda486f6accf8e"],
+  "dblsh": ["https://github.com/Jacyhust/DB-LSH", "9e0f446154c3f6e302e42d2c3575f7a0c362e6a4"],
+  "pmlsh": ["https://github.com/Jacyhust/PM-LSH", "7dc54bac4548106c1537a53644f313c9fe714a52"],
+  "srs": ["https://github.com/DBAIWangGroup/SRS", "0bdf8aa436d237c23d278160dce85c589298daec"],
+  "lshapg": ["https://github.com/Jacyhust/LSH-APG", "291d5d7ea5160945eafeaccc480040759458989b"],
+  "qalsh": ["https://github.com/HuangQiang/QALSH_Mem", "c3e92ae7784fa6f5b62cc5dd2c0dc597e276f8a0"],
+  "disk-r2lsh": ["sent by the authors, not public", "67420b6c76298f82117469461e3183ace5638c90"],
+  "disk-vhp": ["sent by the authors, not public", "4a70c764fe5073c680532c11089eac2130f491df"],
+  "puffinn": ["https://github.com/puffinn/puffinn", "fd86b0d6591450dcaf32aa8f7bd988f7301adb1a"],
+  "lccs": ["https://github.com/1flei/lccs-lsh", "c903e557587de366e6ad67e8681b04061989bd6f"],
+  "falconnpp": ["https://github.com/NinhPham/FalconnPP", "c6c4cf1e5de4e9430ec7f36f30ca091561cb444c"]
+}

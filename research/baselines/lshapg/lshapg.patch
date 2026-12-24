@@ -1,0 +1,332 @@
+diff --git a/cppCode/LSH-APG/Makefile b/cppCode/LSH-APG/Makefile
+index 11d8176..3110013 100644
+--- a/cppCode/LSH-APG/Makefile
++++ b/cppCode/LSH-APG/Makefile
+@@ -1,8 +1,11 @@
+ #scl enable devtoolset-9 bash
+ 
+-CC=g++ -std=c++17 -Ofast -lrt -DNDEBUG  -DHAVE_CXX0X -march=native -fpic -w -ftree-vectorize -ftree-vectorizer-verbose=0
++# [integration] optimization level can be overridden: make OPT=-O3
++OPT ?= -Ofast
+ 
+-CCOMP=g++ -std=c++17 -Ofast -lrt -DNDEBUG  -DHAVE_CXX0X -openmp -march=native -fpic -w -fopenmp -ftree-vectorize -ftree-vectorizer-verbose=0
++CC=g++ -std=c++17 $(OPT) -lrt -DNDEBUG  -DHAVE_CXX0X -march=native -fpic -w -ftree-vectorize -ftree-vectorizer-verbose=0
++
++CCOMP=g++ -std=c++17 $(OPT) -lrt -DNDEBUG  -DHAVE_CXX0X -openmp -march=native -fpic -w -fopenmp -ftree-vectorize -ftree-vectorizer-verbose=0
+ SRCS=$(wildcard ./src/*.cpp)
+ 
+ 
+diff --git a/cppCode/LSH-APG/src/alg.h b/cppCode/LSH-APG/src/alg.h
+index 4e78fd1..90193ff 100644
+--- a/cppCode/LSH-APG/src/alg.h
++++ b/cppCode/LSH-APG/src/alg.h
+@@ -47,6 +47,11 @@ void graphSearch(float c, int k, Graph* myGraph, Preprocess& prep, float beta, s
+ 			break;
+ 		}
+ 		perform.update(q, prep);
++		if (_res_dump) { // [integration] rep ef qid ms id_1 ... id_k
++			*_res_dump << _cur_rep << ' ' << myGraph->ef << ' ' << j << ' ' << q->timeTotal * 1e3;
++			for (auto& r : q->res) *_res_dump << ' ' << r.id;
++			*_res_dump << '\n';
++		}
+ 	}
+ 
+ 	
+diff --git a/cppCode/LSH-APG/src/def.h b/cppCode/LSH-APG/src/def.h
+index 20aabe1..c885899 100644
+--- a/cppCode/LSH-APG/src/def.h
++++ b/cppCode/LSH-APG/src/def.h
+@@ -66,4 +66,10 @@ struct tPoints {
+ constexpr int _sspace = 8;
+ constexpr int _lspace = 12;
+ extern int _lsh_UB;
++// [integration] build threads, insertion-order seed, and per-query result dump (see main.cpp)
++#include <fstream>
++extern int _build_threads;
++extern unsigned _build_seed;
++extern std::ofstream* _res_dump;
++extern int _cur_rep;
+ //#define DIV
+\ No newline at end of file
+diff --git a/cppCode/LSH-APG/src/distances_simd_avx512.cpp b/cppCode/LSH-APG/src/distances_simd_avx512.cpp
+index 8c8edee..0af6287 100644
+--- a/cppCode/LSH-APG/src/distances_simd_avx512.cpp
++++ b/cppCode/LSH-APG/src/distances_simd_avx512.cpp
+@@ -8,7 +8,7 @@
+ 
+ #include "distances_simd_avx512.h"
+ 
+-#ifdef __AVX2__
++#if defined(__AVX2__) && defined(__AVX512F__)  // [integration] uses AVX-512 intrinsics; never called (needs __USE__AVX2__ZX__)
+ namespace faiss {
+ 
+ // reads 0 <= d < 4 floats as __m128
+diff --git a/cppCode/LSH-APG/src/divGraph.h b/cppCode/LSH-APG/src/divGraph.h
+index b81d9c1..264fbdb 100644
+--- a/cppCode/LSH-APG/src/divGraph.h
++++ b/cppCode/LSH-APG/src/divGraph.h
+@@ -4,7 +4,11 @@
+ #include <algorithm>
+ #include <random>
+ #include <mutex>
++#if __has_include(<boost/math/distributions/chi_squared.hpp>)
+ #include <boost/math/distributions/chi_squared.hpp>
++#else
++#include "chi2_fallback.h" // [integration] Boost is not installed on the test machines
++#endif
+ 
+ #if (__cplusplus >= 201703L) || (defined(_MSVC_LANG) && (_MSVC_LANG >= 201703L) && (_MSC_VER >= 1913))
+ #include <shared_mutex>
+@@ -140,6 +144,8 @@ public:
+ 	std::atomic<size_t> compCostConstruction{ 0 };
+ 	std::atomic<size_t> pruningConstruction{ 0 };
+ 	float indexingTime = 0.0f;
++	float savingTime = 0.0f; // [integration] time spent writing the index file, excluded from build time
++	float infoTime = 0.0f; // [integration] time spent in showInfo, excluded from build time
+ 	std::unordered_set<uint64_t> foundEdges;
+ 	//std::vector<int> checkedArrs;
+ 	int efC = 40;
+@@ -241,9 +247,12 @@ divGraph::divGraph(Preprocess& prep_, Parameter& param_, const std::string& file
+ 	std::cout << "SAVING GRAPH..." << std::endl;
+ 	timer.restart();
+ 	save(file);
+-	std::cout << "SAVING TIME: " << timer.elapsed() << "s." << std::endl << std::endl;
++	savingTime = timer.elapsed();
++	std::cout << "SAVING TIME: " << savingTime << "s." << std::endl << std::endl;
+ 
++	timer.restart();
+ 	showInfo(&prep_);
++	infoTime = timer.elapsed();
+ }
+ 
+ divGraph::divGraph(Preprocess* prep, const std::string& path, double probQ):link_list_locks_(prep->data.N)
+@@ -781,14 +790,15 @@ void divGraph::oneByOneInsert()
+ 		idx[j] = j;
+ 	}
+ 
+-	unsigned seed = std::chrono::system_clock::now().time_since_epoch().count();
++	//unsigned seed = std::chrono::system_clock::now().time_since_epoch().count();
++	unsigned seed = _build_seed; // [integration] fixed insertion-order seed
+ 	std::shuffle(idx, idx + N, std::default_random_engine(seed));
+ 	first_id = idx[0];
+ 	insertLSHRefine(idx[0]);//Ensure there is at least one point in the graph before parallelizing
+ 	lsh::progress_display pd(N - 1);
+ 
+ 	// Add data to index
+-    ParallelFor(1, N, 96, [&](size_t i, size_t threadId) {
++    ParallelFor(1, N, _build_threads, [&](size_t i, size_t threadId) { // [integration] was 96 threads
+         insertLSHRefine(idx[i]);
+ 		++pd;
+     });
+diff --git a/cppCode/LSH-APG/src/fastGraph.h b/cppCode/LSH-APG/src/fastGraph.h
+index 8dff528..5c8152b 100644
+--- a/cppCode/LSH-APG/src/fastGraph.h
++++ b/cppCode/LSH-APG/src/fastGraph.h
+@@ -367,12 +367,12 @@ struct fastGraph
+ 
+  	void knn(queryN* q) {
+         lsh::timer timer;
++        timer.restart(); // [integration] time the per-query allocations too (was after flag_)
+         
+         //entryHeap pqEntries;
+         std::priority_queue<Res> candTable;
+         std::vector<bool> flag_(N, false);
+ 
+-        timer.restart();
+         searchLSHQuery(q, candTable,flag_);
+         q->timeHash = timer.elapsed();
+ 
+diff --git a/cppCode/LSH-APG/src/main.cpp b/cppCode/LSH-APG/src/main.cpp
+index a8c54af..9f0fed0 100644
+--- a/cppCode/LSH-APG/src/main.cpp
++++ b/cppCode/LSH-APG/src/main.cpp
+@@ -3,7 +3,13 @@
+ //
+ 
+ #include "alg.h"
++#include <sys/stat.h>
+ int _lsh_UB=0;
++// [integration] see def.h
++int _build_threads = 96;
++unsigned _build_seed = 0;
++std::ofstream* _res_dump = nullptr;
++int _cur_rep = 0;
+ //double _chi2inv;
+ //double _chi2invSqr;
+ //double _coeff;
+@@ -42,6 +48,18 @@ int main(int argc, char const* argv[])
+ 	if (argc > 8) pC = std::atof(argv[8]);
+ 	if (argc > 9) pQ = std::atof(argv[9]);
+ 	if (argc > 10) _lsh_UB = std::atoi(argv[10]);
++	// [integration] extra arguments: data_fold index_fold ef_list res_file reps build_threads seed
++	//   ef_list: comma-separated ef values; "0" builds (or loads) the index and runs no query.
++	//   res_file: per-query dump "rep ef qid ms ids..." (rep 0 is the warmup pass).
++	std::string arg_data_fold, arg_index_fold, ef_list, res_file;
++	int reps = 0;
++	if (argc > 11) arg_data_fold = argv[11];
++	if (argc > 12) arg_index_fold = argv[12];
++	if (argc > 13) ef_list = argv[13];
++	if (argc > 14) res_file = argv[14];
++	if (argc > 15) reps = std::atoi(argv[15]);
++	if (argc > 16) _build_threads = std::atoi(argv[16]);
++	if (argc > 17) _build_seed = (unsigned)std::atoi(argv[17]);
+ 	if (argc == 1) {
+ 		const std::string datas[] = { "audio","mnist","cifar","NUS","Trevi","gist","deep1m","skew_10M_8d","gauss_8d","gauss_25w_128" };
+ 		datasetName = datas[0];
+@@ -55,6 +73,8 @@ int main(int argc, char const* argv[])
+ 	#else
+ 		std::string data_fold = "E:/Dataset_for_c/", index_fold = data_fold + "graphIndex/";
+ 	#endif
++	if (!arg_data_fold.empty()) data_fold = arg_data_fold + "/";
++	if (!arg_index_fold.empty()) index_fold = arg_index_fold + "/";
+ 
+ 
+ 	
+@@ -65,7 +85,16 @@ int main(int argc, char const* argv[])
+ 	std::cout << "K=        " << K << std::endl;
+ 	std::cout << "T=        " << T << std::endl;
+ 	std::cout << "lsh_UB=   " << _lsh_UB << std::endl;
+-	Preprocess prep(data_fold + datasetName + ".data", data_fold + "ANN/" + datasetName + ".bench_graph");
++	std::cout << "efC=      " << efC << std::endl;
++	std::cout << "pC=       " << pC << std::endl;
++	std::cout << "pQ=       " << pQ << std::endl;
++	std::cout << "threads=  " << _build_threads << std::endl;
++	std::cout << "seed=     " << _build_seed << std::endl;
++	std::cout << "reps=     " << reps << std::endl;
++	std::cout << "data=     " << data_fold << std::endl;
++	std::cout << "index=    " << index_fold << std::endl;
++	// [integration] the benchmark sits next to the data (convert.py layout), not in data_fold/ANN/
++	Preprocess prep(data_fold + datasetName + ".data", data_fold + datasetName + ".bench_graph");
+ 
+ 	//return 0;
+ 
+@@ -86,7 +115,21 @@ int main(int argc, char const* argv[])
+ 		if (!GenericTool::CheckPathExistence(index_fold.c_str())) {
+ 			GenericTool::EnsurePathExistence(index_fold.c_str());
+ 		}
++		lsh::timer build_timer; // [integration] hashing + graph construction, without saving
+ 		divG = new divGraph(prep, param1, path + "_divGraph", T, efC, pC, pQ);
++		double build_total = build_timer.elapsed();
++		printf("BUILD_S %.3f (graph insertion only: %.3f, saving: %.3f, info: %.3f, threads: %d)\n",
++			build_total - divG->savingTime - divG->infoTime, divG->indexingTime, divG->savingTime, divG->infoTime,
++			_build_threads);
++	}
++	{
++		struct stat st;
++		if (stat((path + "_divGraph").c_str(), &st) == 0)
++			printf("INDEX_BYTES %lld %s\n", (long long)st.st_size, (path + "_divGraph").c_str());
++	}
++	if (ef_list == "0") {
++		std::cout << "Build only (ef_list = 0).\n";
++		return 0;
+ 	}
+ 
+ 	//divG->traverse();
+@@ -94,6 +137,7 @@ int main(int argc, char const* argv[])
+ 
+ 	std::cout << "Loading FastGraph...\n";
+ 	fastGraph* fsG = new fastGraph(divG);
++	if (!res_file.empty()) _res_dump = new std::ofstream(res_file);
+ 
+ 	std::stringstream ss;
+ 	ss  << "*******************************************************************************************************\n"
+@@ -180,10 +224,21 @@ int main(int argc, char const* argv[])
+ 	//}
+ 	//std::cout << std::endl;
+ 	efs={200};
+-	for (auto& ef : efs) {
+-		if (fsG) fsG->ef = ef;
+-		graphSearch(c, k, fsG, prep, beta, datasetName, data_fold, 0);
++	if (!ef_list.empty()) { // [integration] ef sweep from the command line
++		efs.clear();
++		std::stringstream es(ef_list);
++		std::string tok;
++		while (std::getline(es, tok, ',')) efs.push_back(std::stoul(tok));
++	}
++	// [integration] rep 0 is a warmup pass over all ef values; the timed reps are interleaved across ef
++	// so that interference from other jobs spreads over all settings. Results go to index_fold.
++	for (_cur_rep = 0; _cur_rep <= reps; ++_cur_rep) {
++		for (auto& ef : efs) {
++			if (fsG) fsG->ef = ef;
++			graphSearch(c, k, fsG, prep, beta, datasetName, index_fold, 0);
++		}
+ 	}
++	if (_res_dump) _res_dump->close();
+ 
+ 	std::vector<float> pts={0.5,0.55,0.6,0.65,0.7,0.75,0.8,0.85,0.9,0.95};
+ 
+diff --git a/cppCode/LSH-APG/src/chi2_fallback.h b/cppCode/LSH-APG/src/chi2_fallback.h
+new file mode 100644
+index 0000000..567f42a
+--- /dev/null
++++ b/cppCode/LSH-APG/src/chi2_fallback.h
+@@ -0,0 +1,69 @@
++#pragma once
++// Minimal stand-in for boost::math::chi_squared and boost::math::quantile, used only when Boost is
++// not installed (divGraph.h includes this file through __has_include). LSH-APG needs just the
++// chi-squared quantile for its pruning coefficients, so this implements the regularized lower
++// incomplete gamma P(a, x) (series and continued fraction, as in Numerical Recipes) and inverts it
++// by bisection to double precision.
++#include <cmath>
++#include <cfloat>
++
++namespace lshapg_chi2 {
++
++inline double gamma_p(double a, double x)
++{
++	if (x <= 0.0) return 0.0;
++	const double gln = std::lgamma(a);
++	if (x < a + 1.0) {
++		double ap = a, sum = 1.0 / a, del = sum;
++		for (int n = 0; n < 10000; ++n) {
++			ap += 1.0;
++			del *= x / ap;
++			sum += del;
++			if (std::fabs(del) < std::fabs(sum) * 1e-16) break;
++		}
++		return sum * std::exp(-x + a * std::log(x) - gln);
++	}
++	// Continued fraction for Q(a, x) by the modified Lentz method.
++	const double tiny = 1e-300;
++	double b = x + 1.0 - a, c = 1.0 / tiny, d = 1.0 / b, h = d;
++	for (int i = 1; i < 10000; ++i) {
++		const double an = -i * (i - a);
++		b += 2.0;
++		d = an * d + b;
++		if (std::fabs(d) < tiny) d = tiny;
++		c = b + an / c;
++		if (std::fabs(c) < tiny) c = tiny;
++		d = 1.0 / d;
++		const double del = d * c;
++		h *= del;
++		if (std::fabs(del - 1.0) < 1e-16) break;
++	}
++	return 1.0 - std::exp(-x + a * std::log(x) - gln) * h;
++}
++
++}  // namespace lshapg_chi2
++
++namespace boost {
++namespace math {
++
++struct chi_squared
++{
++	double dof;
++	explicit chi_squared(double dof_) : dof(dof_) {}
++};
++
++inline double quantile(const chi_squared& dist, double p)
++{
++	const double a = dist.dof / 2.0;
++	double lo = 0.0, hi = dist.dof + 10.0;
++	while (lshapg_chi2::gamma_p(a, hi / 2.0) < p) hi *= 2.0;
++	for (int it = 0; it < 200; ++it) {
++		const double mid = 0.5 * (lo + hi);
++		if (lshapg_chi2::gamma_p(a, mid / 2.0) < p) lo = mid;
++		else hi = mid;
++	}
++	return 0.5 * (lo + hi);
++}
++
++}  // namespace math
++}  // namespace boost

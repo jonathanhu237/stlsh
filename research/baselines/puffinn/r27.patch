@@ -1,0 +1,129 @@
+--- a/puffinn/format/real_vector.hpp
++++ b/puffinn/format/real_vector.hpp
+@@ -33,4 +33,11 @@
+ 
+         static void free(Type&) {}
++        static uint64_t inner_memory_usage(Type&) { return 0; }
++        static void serialize_args(std::ostream& out, const Args& args) {
++            out.write(reinterpret_cast<const char*>(&args), sizeof(Args));
++        }
++        static void deserialize_args(std::istream& in, Args* args) {
++            in.read(reinterpret_cast<char*>(args), sizeof(Args));
++        }
+ 
+         static std::vector<float> generate_random(unsigned int dimensions) {
+--- a/puffinn/hash/simhash.hpp
++++ b/puffinn/hash/simhash.hpp
+@@ -6,27 +6,38 @@
+ #include "puffinn/similarity_measure/cosine.hpp"
+ 
++#include "puffinn/format/real_vector.hpp"
+ #include <istream>
+ #include <ostream>
+ 
+ namespace puffinn {
++    struct LiftedCosine {
++        using Format = RealVectorFormat;
++        static float compute_similarity(float* x, float* y, DatasetDescription<Format> desc) {
++            double s = 0;
++#pragma omp simd reduction(+ : s)
++            for (unsigned j = 0; j < desc.args; ++j) s += double(x[j])*y[j];
++            return std::clamp((1.0+s)/2, 0.0, 1.0);
++        }
++    };
++
+     class SimHashFunction {
+-        AlignedStorage<UnitVectorFormat> hash_vec;
++        AlignedStorage<RealVectorFormat> hash_vec;
+         unsigned int dimensions;
+ 
+     public:
+-        SimHashFunction(DatasetDescription<UnitVectorFormat> dataset)
+-          : hash_vec(allocate_storage<UnitVectorFormat>(1, dataset.storage_len)),
++        SimHashFunction(DatasetDescription<RealVectorFormat> dataset)
++          : hash_vec(allocate_storage<RealVectorFormat>(1, dataset.storage_len)),
+             dimensions(dataset.storage_len)
+         {
+-            auto vec = UnitVectorFormat::generate_random(dataset.args);
+-            UnitVectorFormat::store(vec, hash_vec.get(), dataset);
++            auto vec = RealVectorFormat::generate_random(dataset.args);
++            RealVectorFormat::store(vec, hash_vec.get(), dataset);
+         }
+ 
+         SimHashFunction(std::istream& in) {
+             in.read(reinterpret_cast<char*>(&dimensions), sizeof(unsigned int));
+-            hash_vec = allocate_storage<UnitVectorFormat>(1, dimensions);
++            hash_vec = allocate_storage<RealVectorFormat>(1, dimensions);
+             in.read(
+                 reinterpret_cast<char*>(hash_vec.get()),
+-                dimensions*sizeof(typename UnitVectorFormat::Type));
++                dimensions*sizeof(typename RealVectorFormat::Type));
+         }
+ 
+@@ -35,11 +46,13 @@
+             out.write(
+                 reinterpret_cast<const char*>(hash_vec.get()),
+-                dimensions*sizeof(typename UnitVectorFormat::Type));
++                dimensions*sizeof(typename RealVectorFormat::Type));
+         }
+ 
+         // Hash the given vector.
+-        LshDatatype operator()(const int16_t * const vec) const {
+-            auto dot = dot_product_i16(hash_vec.get(), vec, dimensions);
+-            return dot >= UnitVectorFormat::to_16bit_fixed_point(0.0);
++        LshDatatype operator()(const float * const vec) const {
++            float dot = 0;
++#pragma omp simd reduction(+ : dot)
++            for (unsigned i = 0; i < dimensions; ++i) dot += hash_vec.get()[i]*vec[i];
++            return dot >= 0;
+         }
+     };
+@@ -53,6 +66,6 @@
+         void serialize(std::ostream&) const {}
+ 
+-        uint64_t memory_usage(DatasetDescription<UnitVectorFormat> dataset) const {
+-            return sizeof(SimHashFunction) + dataset.storage_len*sizeof(UnitVectorFormat::Type);
++        uint64_t memory_usage(DatasetDescription<RealVectorFormat> dataset) const {
++            return sizeof(SimHashFunction) + dataset.storage_len*sizeof(RealVectorFormat::Type);
+         }
+ 
+@@ -65,12 +78,12 @@
+     public:
+         using Args = SimHashArgs;
+-        using Sim = CosineSimilarity;
++        using Sim = LiftedCosine;
+         using Function = SimHashFunction;
+ 
+     private:
+-        DatasetDescription<UnitVectorFormat> dataset;
++        DatasetDescription<RealVectorFormat> dataset;
+ 
+     public:
+-        SimHash(DatasetDescription<UnitVectorFormat> dataset, Args)
++        SimHash(DatasetDescription<RealVectorFormat> dataset, Args)
+           : dataset(dataset)
+         {
+--- a/puffinn/collection.hpp
++++ b/puffinn/collection.hpp
+@@ -268,4 +268,5 @@
+ 
+             // Not enough memory for at least one table
++            num_tables = std::min(num_tables, std::getenv("R27_PUFFINN_TABLES") ? unsigned(std::atoi(std::getenv("R27_PUFFINN_TABLES"))) : 64u);
+             if (num_tables == 0) {
+                 throw std::invalid_argument("insufficient memory");
+--- a/puffinn/prefixmap.hpp
++++ b/puffinn/prefixmap.hpp
+@@ -285,5 +285,5 @@
+                     // Adjust the range so that no values in the padding are checked
+                     // However, next time the padding is reached it would cause end_idx < start_idx
+-                    end_idx = std::max(start_idx, end_idx-SEGMENT_SIZE);
++                    end_idx = indices.size()-SEGMENT_SIZE;
+                 }
+                 query.prefix_mask <<= 1;
+@@ -297,5 +297,5 @@
+                 auto start_idx = next_idx+1;
+                 if (start_idx < SEGMENT_SIZE) {
+-                    start_idx = std::min(end_idx, start_idx+SEGMENT_SIZE);
++                    start_idx = SEGMENT_SIZE;
+                 }
+                 query.prefix_mask <<= 1;

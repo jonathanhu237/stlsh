@@ -1,0 +1,667 @@
+diff --git a/Makefile b/Makefile
+index bc695ed..1ac1e3e 100644
+--- a/Makefile
++++ b/Makefile
+@@ -3,7 +3,7 @@
+ ##############
+ 
+ PROD	:= DEBUG
+-OPT     := -O3 # -pg
++OPT     := -O3 -march=native # -pg
+ VERSION := \"0.1_${PROD}\"
+ TARGETS := srs cal_param gen_gt gen_hard_data #name of binary file
+ DEFINES := #-DREAL_PROF
+@@ -22,7 +22,7 @@ all:: ${TARGETS}
+ srs: srs.o SRSCoverTree.o ParamFile.o ProjData.o RandGen.o
+ 	${CC} ${LDFLAGS} -o $@ $^ ${LIBS}
+ 
+-cal_para: cal_param.o
++cal_param: cal_param.o
+ 	${CC} ${LDFLAGS} -o $@ $^ ${LIBS}
+ 
+ gen_gt: gen_gt.o
+diff --git a/ParamFile.cpp b/ParamFile.cpp
+index f1473be..8ab2663 100644
+--- a/ParamFile.cpp
++++ b/ParamFile.cpp
+@@ -33,7 +33,7 @@ void writeParamFile(char * file_path, long long n, int d, int m, int B,
+   fprintf(fp, "m = %d\n", m);
+ 
+   for (int i = 0; i < m * d; i++) {
+-    fprintf(fp, "%f ", proj[i]);
++    fprintf(fp, "%.9g ", proj[i]);  // was "%f": 6 decimals, so queries used truncated projection vectors
+   }
+   fprintf(fp, "\n%s s", type);
+ 
+@@ -42,7 +42,7 @@ void writeParamFile(char * file_path, long long n, int d, int m, int B,
+ 
+ float * readParamFile(char * index_path, long long &n, int &d, int &m, int &B,
+                       char * type) {
+-  char file_path[100];
++  char file_path[1024];
+   strcpy(file_path, index_path);
+   strcat(file_path, "para.txt");
+   FILE *fp = fopen(file_path, "r");
+diff --git a/SRSCoverTree.cpp b/SRSCoverTree.cpp
+index 3cd8222..c0e48db 100644
+--- a/SRSCoverTree.cpp
++++ b/SRSCoverTree.cpp
+@@ -167,6 +167,12 @@ TreeNode * SRS_Cover_Tree::batch_insert(int pivot, int max_scale, int top_scale,
+   float max_dist = get_max(point_set);
+   int next_scale = min(max_scale - 1, get_scale(max_dist));
+   if (next_scale < -100) {  // if points are with distance 0
++    // Fix: the original returned the sibling chain of leaves itself. A caller
++    // that receives it as new_child then sets new_child->nextSibling = child,
++    // cutting off the rest of the chain, so exact duplicates (in the projected
++    // space) were silently dropped from the tree (9128 of 1M points on SIFT).
++    // Wrap the chain in an internal node with radius 0 instead.
++    TreeNode * node = new_node(pivot);
+     TreeNode * firstChild = new_node(pivot);
+     while (point_set.index > 0) {
+       TreeNode * temp_node = new_node(point_set.last().id);
+@@ -175,7 +181,9 @@ TreeNode * SRS_Cover_Tree::batch_insert(int pivot, int max_scale, int top_scale,
+       push(consumed_set, point_set.last());
+       point_set.decr();
+     }
+-    return firstChild;
++    node->firstChild = firstChild;
++    node->max_dist = 0;
++    return node;
+   }
+ 
+   v_array<ds_node> far = pop(stack);
+@@ -384,7 +392,7 @@ void SRS_Cover_Tree::compressed_vectorization() {
+ }
+ 
+ void SRS_Cover_Tree::write_to_disk_compressed(char * file_path) {
+-  char fileex[255];
++  char fileex[1024];
+   FILE* fp;
+ 
+   // Write out tree as binary file.
+@@ -415,7 +423,7 @@ void adjust_offset(CompressedTreeNode * node, char * tmppool, char * pool) {
+ }
+ 
+ void SRS_Cover_Tree::read_from_disk_compressed(char * file_path) {
+-  char fileex[255];
++  char fileex[1024];
+   FILE* fp;
+   char* tmppool;
+ 
+diff --git a/SRSInMemory.h b/SRSInMemory.h
+index efea690..07f460a 100644
+--- a/SRSInMemory.h
++++ b/SRSInMemory.h
+@@ -22,13 +22,15 @@
+ #define SRSINMEMORY_H_
+ 
+ #include <stdio.h>
++#include <string.h>
++#include <sys/time.h>
+ #include <vector>
+ #include <algorithm>
+ 
+ #include "ParamFile.h"
+ #include "RandGen.h"
+ #include "SRSCoverTree.h"
+-#include "RawData.h"
++#include "Rawdata.h"  // was "RawData.h": wrong case, fails on case-sensitive file systems
+ 
+ template<typename T>
+ struct res_pair_raw {
+@@ -178,7 +180,8 @@ class SRS_In_Memory {
+   SRS_In_Memory(char * index_path);
+   virtual ~SRS_In_Memory();
+ 
+-  void build_index(long long n, int d, int m, char * ds_path);
++  void build_index(long long n, int d, int m, char * ds_path,
++                   bool binary = false);
+   void restore_index();
+   template<typename X>
+   void knn_search(T * query, int k, int t, double thres,
+@@ -186,6 +189,12 @@ class SRS_In_Memory {
+   int get_m() {
+     return this->m;
+   }
++  // statistics of the last knn_search call (not part of the original code):
++  // number of points whose original-space distance was computed, and why the
++  // search stopped (0: examined t points, 1: early-termination test,
++  // 2: projected-space iterator exhausted)
++  int last_checked;
++  int last_stop;
+   char * get_type() {
+     return this->data_type;
+   }
+@@ -193,7 +202,7 @@ class SRS_In_Memory {
+ 
+ template<typename T>
+ SRS_In_Memory<T>::SRS_In_Memory(char * index_path) {
+-  this->index_path = new char[100];
++  this->index_path = new char[1024];
+   strcpy(this->index_path, index_path);
+   if (this->index_path[strlen(this->index_path) - 1] != '/')
+     strcat(this->index_path, "/");
+@@ -205,6 +214,8 @@ SRS_In_Memory<T>::SRS_In_Memory(char * index_path) {
+   this->raw_data = NULL;
+   this->index = NULL;
+   this->data_type = new char[10];
++  this->last_checked = 0;
++  this->last_stop = 0;
+ }
+ 
+ template<typename T>
+@@ -217,7 +228,10 @@ SRS_In_Memory<T>::~SRS_In_Memory() {
+ }
+ 
+ template<typename T>
+-void SRS_In_Memory<T>::build_index(long long n, int d, int m, char * ds_path) {
++void SRS_In_Memory<T>::build_index(long long n, int d, int m, char * ds_path,
++                                   bool binary) {
++  timeval t_start, t_read, t_tree, t_end;
++  gettimeofday(&t_start, NULL);
+   this->n = n;
+   this->d = d;
+   this->m = m;
+@@ -227,8 +241,8 @@ void SRS_In_Memory<T>::build_index(long long n, int d, int m, char * ds_path) {
+     proj[i] = gaussian(0, 1);
+   }
+   float * proj_data = new float[n * m];
+-  FILE *dfp = fopen(ds_path, "r");
+-  char file_path[100];
++  FILE *dfp = fopen(ds_path, binary ? "rb" : "r");
++  char file_path[1024];
+   strcpy(file_path, index_path);
+   strcat(file_path, "raw_data.dat");
+   FILE * fp = fopen(file_path, "wb");
+@@ -237,7 +251,25 @@ void SRS_In_Memory<T>::build_index(long long n, int d, int m, char * ds_path) {
+   long long point_cnt = 0;
+ 
+   //read data
+-  while (!feof(dfp) && point_cnt < n) {
++  if (binary) {  // raw float32 rows (T must be float); same projection as below
++    while (point_cnt < n) {
++      if (fread(data, sizeof(T), d, dfp) != (size_t) d) {
++        fprintf(stderr, "binary data file too short: %lld rows read\n",
++                point_cnt);
++        break;
++      }
++      for (int i = 0; i < m; ++i) {
++        float p = 0.0;
++        for (int j = 0; j < d; ++j) {
++          p += data[j] * proj[i * d + j];
++        }
++        proj_data[point_cnt * m + i] = p;
++      }
++      fwrite(data, sizeof(T), d, fp);
++      point_cnt++;
++    }
++  }
++  while (!binary && !feof(dfp) && point_cnt < n) {
+     fscanf(dfp, type_format<T>::format(), &data[elem_cnt]);
+     elem_cnt++;
+     if (elem_cnt == d) {  // generate projected points
+@@ -261,9 +293,11 @@ void SRS_In_Memory<T>::build_index(long long n, int d, int m, char * ds_path) {
+   fclose(dfp);
+   delete[] data;
+   fclose(fp);
++  gettimeofday(&t_read, NULL);
+   //build srs_cover_tree
+   Proj_data * data_proj = new Proj_data(n, m, proj_data);
+   this->index = new SRS_Cover_Tree(n, m, data_proj);
++  gettimeofday(&t_tree, NULL);
+   //write tree out
+   strcpy(file_path, this->index_path);
+   strcat(file_path, "index");
+@@ -273,6 +307,17 @@ void SRS_In_Memory<T>::build_index(long long n, int d, int m, char * ds_path) {
+   strcpy(file_path, index_path);
+   strcat(file_path, "para.txt");
+   writeParamFile(file_path, n, d, m, -1, proj, type_name<T>::name());  // no B in MEM model
++  gettimeofday(&t_end, NULL);
++  double s_read = (t_read.tv_sec - t_start.tv_sec)
++      + (t_read.tv_usec - t_start.tv_usec) * 1e-6;
++  double s_tree = (t_tree.tv_sec - t_read.tv_sec)
++      + (t_tree.tv_usec - t_read.tv_usec) * 1e-6;
++  double s_write = (t_end.tv_sec - t_tree.tv_sec)
++      + (t_end.tv_usec - t_tree.tv_usec) * 1e-6;
++  printf("Build read+project (s): %f\n", s_read);
++  printf("Build cover tree (s): %f\n", s_tree);
++  printf("Build write index (s): %f\n", s_write);
++  printf("Build total (s): %f\n", s_read + s_tree + s_write);
+ }
+ 
+ template<typename T>
+@@ -280,7 +325,7 @@ void SRS_In_Memory<T>::restore_index() {
+   int B;
+   this->proj = readParamFile(this->index_path, this->n, this->d, this->m, B,
+                              this->data_type);
+-  char file_path[100];
++  char file_path[1024];
+   strcpy(file_path, this->index_path);
+   strcat(file_path, "raw_data.dat");
+   this->raw_data = new Raw_data<T>(n, d, file_path);
+@@ -311,17 +356,25 @@ void SRS_In_Memory<T>::knn_search(T * query, int k, int t, double thres,
+   heap.clear();
+   heap.reserve(k);
+   int count = 0;
++  this->last_checked = 0;
++  this->last_stop = 0;
+   while (count < t) {
+     res_pair cover_tree_res = this->index->increm_knn_search_compressed();
++    if (cover_tree_res.id < 0) {  // all n points visited (t > n); id -1 would read out of bounds
++      this->last_stop = 2;
++      break;
++    }
+     count++;
+     if (thres > 0 && heap.size() == k
+         && (cover_tree_res.dist * cover_tree_res.dist
+             > heap.front().dist * thres)) {  // 1st time test early-stop condition
++      this->last_stop = 1;
+       this->index->finish_search();
+       return;
+     }
+     res_pair_raw<X> res = { cover_tree_res.id, raw_data->cal_squared_dist(
+         cover_tree_res.id, query) };
++    this->last_checked++;
+     bool changed = false;
+     if (heap.size() < k) {
+       heap.push_back(res);
+@@ -337,6 +390,7 @@ void SRS_In_Memory<T>::knn_search(T * query, int k, int t, double thres,
+     if (thres > 0 && changed && heap.size() == k
+         && (cover_tree_res.dist * cover_tree_res.dist
+             > heap.front().dist * thres)) {  // 2nd time test early-stop condition
++      this->last_stop = 1;
+       this->index->finish_search();
+       return;
+     }
+diff --git a/cal_param.cpp b/cal_param.cpp
+index b368606..19bfa42 100644
+--- a/cal_param.cpp
++++ b/cal_param.cpp
+@@ -23,7 +23,7 @@
+ #include <cstdlib>
+ #include <fstream>
+ #include <getopt.h>
+-#include <boost/math/distributions/chi_squared.hpp>
++#include "chi2.h"  // self-contained chi-squared cdf/quantile
+ 
+ void usage();
+ void cal_para_given_t(int, double, double, double);
+@@ -115,11 +115,10 @@ void cal_para_given_t(int n, double max_f, double c, double sp) {
+   bool find = false;
+   while (!find) {
+     m++;
+-    boost::math::chi_squared chi(m);
+     double prev_t = 1.0;
+     // check if current m valid
+     for (double p = 0.00001; p < 1; p = p + 0.00001) {
+-      double t = boost::math::cdf(chi, boost::math::quantile(chi, p) / c / c)
++      double t = chi2_cdf(m, chi2_quantile(m, p) / c / c)
+           / (p - sp);  //quantile equals to inverse_cdf
+       if (t > 0 && t < 1) {
+         if (t < max_f) {
+@@ -140,10 +139,9 @@ void cal_para_given_t(int n, double max_f, double c, double sp) {
+   printf("A feasible setting is:\nm = %d\n", m);
+ 
+   double prev_t = 1.0;
+-  boost::math::chi_squared chi(m);
+   // find the best threshold for a given m (to minimize T)
+   for (double p = 0.000001; p < 1; p += 0.000001) {
+-    double t = boost::math::cdf(chi, boost::math::quantile(chi, p) / c / c)
++    double t = chi2_cdf(m, chi2_quantile(m, p) / c / c)
+         / (p - sp);
+     if (t > 0 && t < 1) {
+       if (t > prev_t) {
+@@ -165,12 +163,11 @@ void cal_para_given_m(int n, int m, double c, double sp) {
+   double t = 0, p = 0;
+   bool find = false;
+ 
+-  boost::math::chi_squared chi(m);
+   double prev_t = 1.0;
+ 
+   // find the best threshold for a given m (to minimize T)
+   for (p = 0.000001; p < 1; p += 0.000001) {
+-    t = boost::math::cdf(chi, boost::math::quantile(chi, p) / c / c) / (p - sp);
++    t = chi2_cdf(m, chi2_quantile(m, p) / c / c) / (p - sp);
+     if (t > 0 && t < 1) {
+       if (t > prev_t && t < 1) {
+         find = true;
+diff --git a/srs.cpp b/srs.cpp
+index 27f89cb..547dcf6 100644
+--- a/srs.cpp
++++ b/srs.cpp
+@@ -27,7 +27,9 @@
+ #include <vector>
+ #include <time.h>
+ #include <sys/time.h>
+-#include <boost/math/distributions/chi_squared.hpp>
++#include <cmath>
++#include <cstring>
++#include "chi2.h"  // self-contained chi-squared quantile, replaces boost
+ #include "SRSInMemory.h"
+ 
+ #define no_argument 0
+@@ -42,7 +44,7 @@ double cal_thres(double c, double p_thres, int m);
+ template<class T>
+ void query_workload(SRS_In_Memory<T> * searcher, int k, int t, double thres,
+                     char *query_file_path, char *ground_truth_file_path,
+-                    char *output_file_path);
++                    char *gt_ids_file_path, char *output_file_path);
+ 
+ float diff_timeval(timeval t1, timeval t2) {
+   return (float) (t1.tv_sec - t2.tv_sec) + (t1.tv_usec - t2.tv_usec) * 1e-6;
+@@ -56,6 +58,7 @@ int main(int argc, char * argv[]) {
+     {"dimension",                   required_argument, 0, 'd'},
+     {"seed",                        required_argument, 0, 'e'},
+     {"ground-truth-file-path",      required_argument, 0, 'g'},
++    {"gt-ids-file-path",            required_argument, 0, 'G'},
+     {"index-dir-path",              required_argument, 0, 'i'},
+     {"is-index",                    no_argument,       0, 'I'},
+     {"k",                           required_argument, 0, 'k'},
+@@ -86,20 +89,22 @@ int main(int argc, char * argv[]) {
+   double c = -1.0;
+   double p_thres = -1.0;
+ 
+-  char ground_truth_file_path[100] = "";
+-  char query_file_path[100] = "";
+-  char data_file_path[100] = "";
+-  char output_file_path[100] = "";  //output file, currently not used.
+-  char index_dir_path[100] = "";
++  char ground_truth_file_path[1024] = "";
++  char gt_ids_file_path[1024] = "";  // optional: "nq k" then "qid id_1 .. id_k" (0-based base ids)
++  char query_file_path[1024] = "";
++  char data_file_path[1024] = "";
++  char output_file_path[1024] = "";  //output file, currently not used.
++  char index_dir_path[1024] = "";
+   char data_type[100] = "";
+ 
+   bool is_valid_command = true;
+   bool is_index = false;
+   bool is_query = false;
+   bool is_integer = true;
++  bool is_binary = false;  // -y b: raw little-endian float32, n x d, row-major
+ 
+   while (iarg != -1) {
+-    iarg = getopt_long(argc, argv, "b:c:d:e:g:i:k:m:n:o:q:r:s:t:y:hIQ",
++    iarg = getopt_long(argc, argv, "b:c:d:e:g:G:i:k:m:n:o:q:r:s:t:y:hIQ",
+                        longopts, &index);
+ 
+     switch (iarg) {
+@@ -127,6 +132,11 @@ int main(int argc, char * argv[]) {
+             strcpy(ground_truth_file_path, optarg);
+           }
+           break;
++          case 'G':
++          if (optarg) {
++            strcpy(gt_ids_file_path, optarg);
++          }
++          break;
+           case 'h':
+           usage();
+           return 0;
+@@ -185,6 +195,9 @@ int main(int argc, char * argv[]) {
+           if (optarg) {
+             if (strcmp(optarg, "f") == 0) {
+               is_integer = false;
++            } else if (strcmp(optarg, "b") == 0) {
++              is_integer = false;
++              is_binary = true;
+             } else if (strcmp(optarg, "i") != 0) {
+               is_valid_command = false;
+             }
+@@ -209,7 +222,7 @@ int main(int argc, char * argv[]) {
+       } else {
+         SRS_In_Memory<float> * indexer = new SRS_In_Memory<float>(
+             index_dir_path);
+-        indexer->build_index(n, d, m, data_file_path);
++        indexer->build_index(n, d, m, data_file_path, is_binary);
+         delete indexer;
+       }
+     } else {
+@@ -232,7 +245,7 @@ int main(int argc, char * argv[]) {
+           searcher->restore_index();
+           query_workload(searcher, k, t, cal_thres(c, p_thres, m),
+                          query_file_path, ground_truth_file_path,
+-                         output_file_path);
++                         gt_ids_file_path, output_file_path);
+           delete searcher;
+         } else if (strcmp(type, "float") == 0) {
+           SRS_In_Memory<float> * searcher = new SRS_In_Memory<float>(
+@@ -240,7 +253,7 @@ int main(int argc, char * argv[]) {
+           searcher->restore_index();
+           query_workload(searcher, k, t, cal_thres(c, p_thres, m),
+                          query_file_path, ground_truth_file_path,
+-                         output_file_path);
++                         gt_ids_file_path, output_file_path);
+           delete searcher;
+         }
+         delete[] type;
+@@ -265,6 +278,7 @@ void usage() {
+   printf("-d {value}\tdimensionality of data\n");
+   printf("-e {value}\tseed for random generators\n");
+   printf("-g {string}\tground truth file\n");
++  printf("-G {string}\tground truth id file (optional, enables Recall@k)\n");
+   printf("-i {string}\tsrs index path (dir)\n");
+   printf("-I (function)\tindex data\n");
+   printf("-k {value}\tnumber of neighbors wanted\n");
+@@ -277,7 +291,7 @@ void usage() {
+   printf("-s {string}\tdataset file\n");
+   printf("-t {value}\tmaximum number of verify points\n");
+   printf(
+-      "-y {string}\tdata type (i: integer; f: floating number), default value: integer\n");
++      "-y {string}\tdata type (i: integer; f: floating number; b: binary float32), default value: integer\n");
+   printf("\n");
+   printf("Usage:\n");
+ 
+@@ -296,7 +310,7 @@ bool file_exists(const char *filename) {
+   if (!ifile) {
+     fprintf(stderr, "cannot open file %s\n", filename);
+   }
+-  return ifile;
++  return static_cast<bool>(ifile);  // C++11: ifstream has an explicit operator bool
+ }
+ 
+ bool dir_exists(const char *dirname) {
+@@ -312,11 +326,13 @@ bool dir_exists(const char *dirname) {
+ template<class T>
+ void query_workload(SRS_In_Memory<T> * searcher, int k, int t, double thres,
+                     char *query_file_path, char *ground_truth_file_path,
+-                    char *output_file_path) {
++                    char *gt_ids_file_path, char *output_file_path) {
+   typedef typename Accumulator<T>::Type ResultType;
+   int qn, d, gn, gk, tmp;
+   FILE *qfp = fopen(query_file_path, "r");
+   FILE *gfp = fopen(ground_truth_file_path, "r");
++  FILE *ifp = gt_ids_file_path[0] ? fopen(gt_ids_file_path, "r") : NULL;
++  int in = 0, ik = 0;
+ 
+   fscanf(qfp, "%d %d", &qn, &d);
+   fscanf(gfp, "%d %d", &gn, &gk);
+@@ -326,8 +342,20 @@ void query_workload(SRS_In_Memory<T> * searcher, int k, int t, double thres,
+         "Ground truth file not correct! Please re-generate ground truth with correct parameters.\n");
+     return;
+   }
++  if (ifp != NULL) {
++    fscanf(ifp, "%d %d", &in, &ik);
++    if (in != qn || ik < k) {
++      fprintf(stderr, "Ground truth id file not correct!\n");
++      return;
++    }
++  }
++  printf("Threshold (chi2_m^-1(r)/c^2): %.9g\n", thres);
+   double overall_ratio = 0.0;
+   double overall_time = 0.0;
++  double overall_recall = 0.0;
++  double overall_checked = 0.0;
++  int overall_early = 0;
++  std::vector<int> gt_ids(ik > 0 ? ik : 1);
+ 
+   T * query = new T[d];
+   float * gt = new float[gk];
+@@ -341,27 +369,64 @@ void query_workload(SRS_In_Memory<T> * searcher, int k, int t, double thres,
+     for (int j = 0; j < gk; ++j) {
+       fscanf(gfp, "%f", &gt[j]);
+     }
++    if (ifp != NULL) {
++      fscanf(ifp, "%d", &tmp);
++      for (int j = 0; j < ik; ++j) {
++        fscanf(ifp, "%d", &gt_ids[j]);
++      }
++    }
+ 
+     timeval start;
+     gettimeofday(&start, NULL);
+     searcher->knn_search(query, k, t + k - 1, thres, res);
+     timeval end;
+     gettimeofday(&end, NULL);
+-    overall_time += diff_timeval(end, start);
++    double qtime = diff_timeval(end, start);
++    overall_time += qtime;
+ 
+     double ratio = 0.0;
+     std::sort(res.begin(), res.end());
+-    for (int j = 0; j < k; ++j) {
+-      ratio += sqrt(res[j].dist) / gt[j];
++    int nres = (int) res.size() < k ? (int) res.size() : k;
++    for (int j = 0; j < nres; ++j) {
++      ratio += gt[j] > 0 ? sqrt(res[j].dist) / gt[j] : 1.0;
+     }
+     // de-comment the following line to print out the average ratio for each query
+     // printf("%f\n", ratio / k);
+     overall_ratio += ratio;
++
++    // Recall@k from ids: |returned ids ∩ true top-k ids| / k (ids are 0-based
++    // positions in the data file, the same as the cover-tree / raw-data ids)
++    double recall = -1.0;
++    if (ifp != NULL) {
++      int hit = 0;
++      for (int j = 0; j < nres; ++j) {
++        for (int l = 0; l < k; ++l) {
++          if (res[j].id == gt_ids[l]) {
++            ++hit;
++            break;
++          }
++        }
++      }
++      recall = (double) hit / k;
++      overall_recall += recall;
++    }
++    overall_checked += searcher->last_checked;
++    overall_early += searcher->last_stop == 1;
++    printf("Q %d recall %.4f time_us %.1f checked %d stop %d ratio %.6f\n", i,
++           recall, qtime * 1e6, searcher->last_checked, searcher->last_stop,
++           ratio / k);
+   }
+ 
+   //printf("=================\n");
+   printf("Overall Ratio: %f\n", overall_ratio / k / qn);
+   printf("Average Time (s):  %f\n", overall_time / qn);
++  printf("Average Time (ms): %.6f\n", overall_time / qn * 1e3);
++  if (ifp != NULL) {
++    printf("Average Recall@%d: %.6f\n", k, overall_recall / qn);
++    fclose(ifp);
++  }
++  printf("Average Checked: %.2f\n", overall_checked / qn);
++  printf("Early-Stopped Queries: %d / %d\n", overall_early, qn);
+ 
+   delete[] query;
+   delete[] gt;
+@@ -373,6 +438,5 @@ double cal_thres(double c, double p_thres, int m) {
+   if (p_thres >= 1) {
+     return -1;
+   }
+-  boost::math::chi_squared chi(m);
+-  return boost::math::quantile(chi, p_thres) / c / c;
++  return chi2_quantile(m, p_thres) / c / c;
+ }
+diff --git a/chi2.h b/chi2.h
+new file mode 100644
+index 0000000..99e79f4
+--- /dev/null
++++ b/chi2.h
+@@ -0,0 +1,86 @@
++/*
++ *   Self-contained chi-squared CDF and quantile, replacing
++ *   boost::math::chi_squared (boost is not installed on the build machines).
++ *
++ *   chi2_cdf(m, x)      = P(m/2, x/2), the regularized lower incomplete gamma
++ *                         function (Numerical Recipes 6.2: series for
++ *                         x < a + 1, Lentz continued fraction otherwise).
++ *   chi2_quantile(m, p) = inverse of chi2_cdf by bisection (relative width
++ *                         1e-15).
++ */
++
++#ifndef CHI2_H_
++#define CHI2_H_
++
++#include <cmath>
++
++inline double srs_gammp(double a, double x) {
++  if (x <= 0.0) {
++    return 0.0;
++  }
++  const double eps = 1e-16;
++  const int itmax = 100000;
++  const double gln = std::lgamma(a);
++  if (x < a + 1.0) {
++    double ap = a, sum = 1.0 / a, del = sum;
++    for (int i = 0; i < itmax; ++i) {
++      ap += 1.0;
++      del *= x / ap;
++      sum += del;
++      if (std::fabs(del) < std::fabs(sum) * eps) {
++        break;
++      }
++    }
++    return sum * std::exp(-x + a * std::log(x) - gln);
++  }
++  const double fpmin = 1e-300;
++  double b = x + 1.0 - a, c = 1.0 / fpmin, d = 1.0 / b, h = d;
++  for (int i = 1; i < itmax; ++i) {
++    double an = -i * (i - a);
++    b += 2.0;
++    d = an * d + b;
++    if (std::fabs(d) < fpmin) {
++      d = fpmin;
++    }
++    c = b + an / c;
++    if (std::fabs(c) < fpmin) {
++      c = fpmin;
++    }
++    d = 1.0 / d;
++    double del = d * c;
++    h *= del;
++    if (std::fabs(del - 1.0) < eps) {
++      break;
++    }
++  }
++  return 1.0 - std::exp(-x + a * std::log(x) - gln) * h;
++}
++
++inline double chi2_cdf(int m, double x) {
++  return srs_gammp(0.5 * m, 0.5 * x);
++}
++
++inline double chi2_quantile(int m, double p) {
++  if (p <= 0.0) {
++    return 0.0;
++  }
++  if (p >= 1.0) {
++    return HUGE_VAL;
++  }
++  double lo = 0.0, hi = m > 0 ? (double) m : 1.0;
++  while (chi2_cdf(m, hi) < p) {
++    lo = hi;
++    hi *= 2.0;
++  }
++  for (int it = 0; it < 400 && hi - lo > 1e-15 * hi; ++it) {
++    double mid = 0.5 * (lo + hi);
++    if (chi2_cdf(m, mid) < p) {
++      lo = mid;
++    } else {
++      hi = mid;
++    }
++  }
++  return 0.5 * (lo + hi);
++}
++
++#endif /* CHI2_H_ */

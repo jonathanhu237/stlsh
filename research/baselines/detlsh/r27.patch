@@ -1,0 +1,193 @@
+--- a/src/main/DETLSH.cpp
++++ b/src/main/DETLSH.cpp
+@@ -1,3 +1,5 @@
+ #include "DETLSH.h"
++#include "common.h"
++#include "pin.h"
+ 
+ #ifdef VALUES
+@@ -553,5 +555,7 @@
+ 
+ 
+-    if (pthread_setaffinity_np(pthread_self(), sizeof(mask), &mask) < 0) 
++    CPU_ZERO(&mask);
++    CPU_SET(r27_core(0), &mask);
++    if (pthread_setaffinity_np(pthread_self(), sizeof(mask), &mask) != 0)
+     {
+         fprintf(stderr, "set thread affinity failed\n");
+@@ -597,4 +601,6 @@
+     load_data(dataset, dataset_size, data_dimensionality);
+     
++    long resident = r27::rss();
++    auto build_start = r27::Clock::now();
+     int memory_before_indexing = getCurrentRSS() / 1000000;
+     std::cout << "Actual memory usage before indexing: " << getCurrentRSS() / 1000000 << " MB" << std::endl;
+@@ -681,4 +687,5 @@
+     }
+ 
++    r27::build(build_start, r27::rss() - resident);
+     int memory_after_indexing = getCurrentRSS() / 1000000;
+     std::cout << "Actual memory usage after indexing: " << getCurrentRSS() / 1000000 << " MB" << std::endl;
+@@ -727,4 +734,5 @@
+             fprintf(stderr, "Setting %zu failed\n", s);
+         }
++        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return 1;
+         if (s + 1 == query_settings.size()) {
+             return 0;
+@@ -777,7 +785,9 @@
+     struct timeval start_phase_q, end_phase_q;
+     long query_phase0 = 0, query_phase1 = 0, query_phase2 = 0, query_phase3 = 0;
+-    gettimeofday(&start_phase_q, NULL);
+-    for (int q_loaded = 0; q_loaded < queries_size; q_loaded++)
+-    {
++    std::vector<int> num_candidates(queries_size, 0);
++    std::vector<float> last_leaf_lb(queries_size, 0);
++    candidate_node ** nodes = (candidate_node **)calloc(queries_size, sizeof(candidate_node*));
++    for (int q_loaded = 0; q_loaded < queries_size; ++q_loaded) {
++        auto tick = r27::Clock::now();
+         data_type * querypoint = (data_type *)malloc(sizeof(data_type) * data_dimensionality);
+         memcpy(querypoint, &(queryfile[q_loaded * data_dimensionality]), sizeof(data_type)* data_dimensionality);
+@@ -795,38 +805,12 @@
+             }  
+         }                             
+-    } 
+-    gettimeofday(&end_phase_q, NULL);
+-    query_phase0 += (1000000 * (end_phase_q.tv_sec - start_phase_q.tv_sec) + end_phase_q.tv_usec - start_phase_q.tv_usec);
+-    query_all += query_phase0;
+-    std::vector<int> num_candidates(queries_size, 0);
+-    std::vector<float> last_leaf_lb(queries_size, 0);
+-    
+-    std::cout << "-----------------Start query-----------------" << std::endl;
+-    // The first step of query: generate the priority queue of candidate leaf nodes for each query
+-    gettimeofday(&start, NULL);
+-    gettimeofday(&start_phase_q, NULL);
+-    for (int num_l = 0; num_l < l_size; num_l++)
+-    {     
+-        range_query(queries, queries_size, idx_lsh[num_l], search_radius, &range_search_lsh);
+-    }
+-    gettimeofday(&end_phase_q, NULL);
+-    gettimeofday(&end, NULL);
+-    query_all += (1000000 * (end.tv_sec - start.tv_sec) + end.tv_usec - start.tv_usec);
+-    query_phase1 += (1000000 * (end_phase_q.tv_sec - start_phase_q.tv_sec) + end_phase_q.tv_usec - start_phase_q.tv_usec);
+-
+-    // Perform subsequent steps for each query
+-    candidate_node ** nodes = (candidate_node **)malloc(sizeof(candidate_node*) * queries_size);
+-
+-    progress_display pd_query(queries_size);
+-    for (int q_loaded = 0; q_loaded < queries_size; ++q_loaded)
+-    {
+-        // The second step of query: generate the candidate set of points by obtained priority queues
++        free(querypoint);
++        for (int i = 0; i < l_size; ++i)
++            range_query(queries, q_loaded + 1, idx_lsh[i], search_radius, &range_search_lsh);
+         gettimeofday(&start, NULL);
+-
+         gettimeofday(&start_phase_q, NULL);
+-
+         int data_loaded = 0;
+ 
+-        nodes[q_loaded] = (candidate_node *)malloc(sizeof(candidate_node) * max_candidate_size);
++        nodes[q_loaded] = (candidate_node *)malloc(sizeof(candidate_node) * dataset_size);
+ 
+         if (num_thread == 1) {
+@@ -936,11 +920,11 @@
+             sort(leaf_nodes.begin(), leaf_nodes.end(), CompLess);
+ 
+-            std::vector<bool> isCandidate(dataset_size);
++            std::vector<unsigned char> isCandidate(dataset_size);
+             int max_candidate_each_thread = max_candidate_size / num_thread;
+             int * num_candidate_each_thread = new int[num_thread]();
+-            int finished_thread = 0;
++            std::atomic<int> finished_thread{0};
+             int last_node_index = 0;
+             int * last_node_index_each_thread = new int[num_thread]();
+-            bool stop_to_traverse = false;
++            std::atomic<bool> stop_to_traverse{false};
+ 
+             omp_lock_t lock;
+@@ -958,4 +942,5 @@
+ 
+                 for (int j = 0; j < leaf_nodes[i]->node->buffer->partial_buffer_size; j++) {
++                    #pragma omp atomic write
+                     isCandidate[*leaf_nodes[i]->node->buffer->partial_position_buffer[j] / data_dimensionality] = true;
+                 }
+@@ -1026,5 +1011,5 @@
+             #pragma omp parallel for num_threads(num_thread)
+             for (int i = 0; i < data_loaded; i++) {
+-                nodes[q_loaded][i].dist = faiss::fvec_L2sqr_avx512(idx_lsh[0]->query_points[q_loaded], &(rawfile[nodes[q_loaded][i].currentposition * data_dimensionality]), data_dimensionality);
++                nodes[q_loaded][i].dist = euclidean_distance_SIMD(idx_lsh[0]->query_points[q_loaded], &(rawfile[nodes[q_loaded][i].currentposition * data_dimensionality]), data_dimensionality);
+             }
+         }
+@@ -1042,7 +1027,13 @@
+ 
+         // std::cout << "Finish the " << q_loaded + 1 << "-th query." << std::endl;
+-        ++pd_query;
+-    }
+-
++        double ms = r27::elapsed(tick) * 1000;
++        std::vector<long> ids;
++        for (int j = 0; j < k_size && j < data_loaded; ++j)
++            ids.push_back(nodes[q_loaded][j].currentposition);
++        r27::emit(setting_index, q_loaded, ms, ids);
++        free(nodes[q_loaded]);
++    }
++
++    return 0;
+     std::cout << "The indexing footprint is: " << memory_after_indexing - memory_before_indexing << "MB" << std::endl;
+     std::cout << "The time of computing LSH projections for all data is: " << projection_all / 1000.0 << "ms." << std::endl;
+@@ -1373,5 +1364,5 @@
+ 
+     v_fd=_mm256_setzero_ps ();
+-    while (size > 0) {
++    while (size >= 8) {
+         v_t=_mm256_loadu_ps (&t[i]);
+         v_s=_mm256_loadu_ps (&s[i]);
+@@ -1389,4 +1380,5 @@
+     _mm256_storeu_ps (distancef ,distancev);
+     distance +=distancef[0]+distancef[4];
++    for (; size > 0; ++i, --size) distance += (t[i]-s[i])*(t[i]-s[i]);
+     return distance;
+ }
+--- a/src/utils/indexing_support.c
++++ b/src/utils/indexing_support.c
+@@ -1,2 +1,3 @@
++#include "pin.h"
+ #ifdef VALUES
+ #include <values.h>
+@@ -62,5 +63,5 @@
+     for (i = 0; i < num_thread; i++)
+     {
+-        pthread_create(&(threadid[i]),NULL,index_creation_worker,(void*)&(input_data[i]));
++        r27_worker(i, &(threadid[i]),index_creation_worker,(void*)&(input_data[i]));
+     }
+ 
+--- a/src/utils/query_support.c
++++ b/src/utils/query_support.c
+@@ -1,2 +1,3 @@
++#include "pin.h"
+ #ifdef VALUES
+ #include <values.h>
+@@ -30,7 +31,7 @@
+                             pqueue_t ** (*search_function)(data_type*, data_type*, isax_index*,node_list*, float)) 
+ {
+-    fprintf(stderr, ">>> Performing range queries in file: %s\n", ifilename);
+ 
+-    int q_loaded = 0;
++
++    int q_loaded = q_num - 1;
+     node_list nodelist;
+     nodelist.nlist=malloc(sizeof(isax_node*)*pow(2, index->settings->LSH_dimensionality));
+@@ -61,5 +62,5 @@
+     }
+ 
+-    fprintf(stderr, ">>> Finished range queries.\n");
++    free(nodelist.nlist);
+ }
+ 
+@@ -107,5 +108,5 @@
+     for (int i = 0; i < num_thread; i++)
+     {
+-        pthread_create(&(threadid[i]),NULL,range_search_worker,(void*)&(workerdata[i]));
++        r27_worker(i, &(threadid[i]),range_search_worker,(void*)&(workerdata[i]));
+     }
+     for (int i = 0; i < num_thread; i++)

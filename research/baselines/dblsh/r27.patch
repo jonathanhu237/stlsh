@@ -1,0 +1,89 @@
+--- a/dbLSH/src/Preprocess.h
++++ b/dbLSH/src/Preprocess.h
+@@ -1,2 +1,3 @@
++#include <string>
+ #pragma once
+ #include "StructType.h"
+--- a/dbLSH/src/util.cpp
++++ b/dbLSH/src/util.cpp
+@@ -1,2 +1,3 @@
++#include <array>
+ #include "util.h"
+ 
+--- a/dbLSH/src/main.cpp
++++ b/dbLSH/src/main.cpp
+@@ -2,4 +2,5 @@
+ //
+ 
++#include "common.h"
+ #include <iostream>
+ #include <fstream>
+@@ -47,5 +48,5 @@
+ 	}
+ 	else if (argc > 2) {
+-		if ((argc < 6 || argc > 8)) {
++		if ((argc < 9)) {
+ 			std::cerr << "Usage: ./dblsh datasetName approx_ratio k L K beta R_min(optinal)\n\n";
+ 			exit(-1);
+@@ -57,5 +58,5 @@
+ 		K = std::atoi(argv[5]);
+ 		beta = std::atof(argv[6]);
+-		if (argc == 8) {
++		if (argc >= 8) {
+ 			R_min = std::atof(argv[7]);
+ 		}
+@@ -92,37 +93,30 @@
+ 
+ 	#if defined(unix) || defined(__unix__)
+-		std::string data_fold = "./../dataset/", index_fold = "";
++		std::string data_fold = "./", index_fold = "";
+ 	#else
+ 		std::string data_fold = "E:/Dataset_for_c/", index_fold = "";
+ 	#endif
+ 
+-	Preprocess prep(data_fold + datasetName + ".data", data_fold + "ANN/" + datasetName + ".bench");
++	Preprocess prep(data_fold + datasetName + ".data", data_fold + datasetName + ".bench");
+ 
+ 	showMemoryInfo();
+ 
+-	Parameter param(prep, L, K, R_min);
++	long resident = r27::rss();
++    auto start = r27::Clock::now();
++    Parameter param(prep, L, K, R_min);
+ 	Hash myslsh(prep, param, index_fold.append(datasetName));
+ 
+-	if (beta > 0) {
+-		lshknn(c, k, myslsh, prep, beta, datasetName, data_fold);
+-	}
+-	else if (beta <= 0 && beta > -10) {
+-		std::vector<float> Betas = { 0.02,0.04,0.06,0.08,0.10,0.12,0.14,0.16,0.18,0.2 };
+-		
+-		for (auto& x : Betas) {
+-			if (datasetName == "sift10M") {
+-				x = x / 4;
+-			}
+-			lshknn(c, k, myslsh, prep, x, datasetName, data_fold);
+-		}
+-	}
+-	else {
+-		beta = 0.1;
+-		expe_k(c, myslsh, prep, beta, datasetName, data_fold);
+-	}
+-
+-	
+-
+-	return 0;
++	r27::build(start, r27::rss() - resident);
++    for (int i = 8; i < argc; ++i) {
++        for (int q = 0; q < 100; ++q) {
++            auto tick = r27::Clock::now();
++            Query result(q, c, k, myslsh, prep, std::atof(argv[i]));
++            double ms = 1000 * r27::elapsed(tick);
++            std::vector<int> ids;
++            for (auto hit : result.res) ids.push_back(hit.id);
++            r27::emit(i - 8, q, ms, ids);
++        }
++    }
++    return 0;
+ }
+ 

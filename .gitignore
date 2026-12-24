@@ -1,0 +1,24 @@
+# Programs, built by the Makefile or the run scripts
+/bin/
+/research/stlsh_*
+/research/rp_order_*
+/research/hnsw_time_*
+/research/pqr_time_*
+/research/scan_time
+/research/prefetch74
+/research/src*/stlsh_r*
+/research/fast/fast7
+/research/fast/fast7p*
+/research/consult/r74/table74
+# Results and data
+/research/baselines/*/results/
+/research/baselines/*/raw/
+/example-out/
+*.bin
+# Graph index files written by the LSH-APG baseline (rebuilt by its scripts)
+*.index_divGraph
+# Python and system files
+__pycache__/
+*.pyc
+.DS_Store
+*.pid

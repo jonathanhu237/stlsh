@@ -1,0 +1,10 @@
+--- a/srs.cpp
++++ b/srs.cpp
+@@ -411,4 +411,7 @@
+       overall_recall += recall;
+     }
++    printf("R27 0 %d %.9f", i, qtime * 1000);
++    for (int j = 0; j < nres; ++j) printf(" %d", res[j].id);
++    puts("");
+     overall_checked += searcher->last_checked;
+     overall_early += searcher->last_stop == 1;
