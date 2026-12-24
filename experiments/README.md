@@ -1,0 +1,46 @@
+# Experiments
+
+## Data sets
+
+A data set is a folder with
+
+| File | Content |
+|---|---|
+| `metadata.json` | `num_points_in_base`, `num_dimensions`, `num_queries`, and `k`, the number of true neighbors per query |
+| `base.bin` | the points, row by row, 32-bit floats |
+| `queries.bin` | the queries in the same format |
+| `ground_truth.bin` | per query `k` pairs of a Euclidean distance (32-bit float) and a row number (32-bit integer), nearest first |
+
+The distance is Euclidean. `make_dataset.py` writes such a folder from two NumPy arrays and computes the true neighbors.
+
+## Protocol
+
+All times in the paper come from one machine, an AMD Ryzen 9 5900X (12 cores, AVX2) with 121 GB of memory that ran nothing else. A query uses one
+thread and an index is built with 22 threads. Every query runs once to warm up and then three times. Its time is the median, and we report the mean
+over the queries, with k = 50. A returned point counts as correct when its distance is at most the distance of the 50th neighbor. `score.py` computes
+this from the answer files of all programs.
+
+Every method gets memory pages of 2 MB. For programs that use `malloc`, set this before you start them:
+
+```sh
+export GLIBC_TUNABLES=glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=33554432
+```
+
+STLSH and PQR-Search use alpha = 1 - target. Every other method uses its fastest setting that reaches the target on the evaluation queries.
+
+## STLSH
+
+After [building](../README.md#build), from the root of the repository:
+
+```sh
+python3 experiments/stlsh.py build <data set> work/<name> main       # query time and recall
+python3 experiments/stlsh.py build <data set> work/<name> ablation   # one part changed at a time
+python3 experiments/stlsh.py build <data set> work/<name> batch      # queries per second on batches of 1,000 queries
+python3 experiments/score.py <data set> work/<name>/*.jsonl
+```
+
+The first run writes the threshold tables to `work/tables`. They depend on alpha and the number of signs only, and all data sets share them.
+
+## Competitors
+
+See [baselines](../baselines/README.md) for the versions, our patches and the settings of every method.
