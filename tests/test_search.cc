@@ -2,7 +2,8 @@
 //   1. A true neighbor is missing only if the test, computed by a plain loop over all signs, drops it.
 //   2. Over many draws of the directions, the share of missing neighbors is at most alpha. The level is 0.1 so that some are missing.
 //   3. Visits in the order of the bounds keep both properties.
-//   4. With k = n the search returns every point in order, and a point is its own nearest neighbor.
+//   4. A batch gives the same answers as its queries one by one.
+//   5. With k = n the search returns every point in order, and a point is its own nearest neighbor.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -97,6 +98,29 @@ int main(int argc, char** argv) {
     // The neighbors of a query share the directions, so the count is far from binomial. Four standard deviations of queries that miss all or nothing.
     Check(rate <= alpha + 4 * std::sqrt(alpha / (draws * queries)), "the share of missing neighbors is at most alpha");
     Check(missing > 0, "some neighbors are missing, or this test shows nothing");
+  }
+
+  {  // three threads, a batch smaller than the one before, sizes that are no multiple of a pack
+    stlsh::IndexOptions build;
+    build.directions = 1024;
+    const stlsh::Index index(base, n, d, build);
+    for (int t : {128, 384}) {
+      stlsh::SearchOptions options;
+      options.k = k, options.alpha_ppm = 100000, options.tables = argv[1], options.pairs = {{1024, t}};
+      stlsh::Searcher alone(index, options);
+      stlsh::BatchSearcher batch(index, options, 3);
+      for (int count : {queries, 7}) {
+        std::vector<stlsh::Statistics> statistics;
+        const auto answer = batch.Search(query.data(), count, &statistics);
+        for (int q = 0; q < count; ++q) {
+          stlsh::Statistics one;
+          const auto expected = alone.Search(&query[size_t(q) * d], &one);
+          bool same = answer[q].size() == expected.size() && statistics[q].passed == one.passed && statistics[q].distances == one.distances;
+          for (size_t i = 0; same && i < expected.size(); ++i) same = answer[q][i].id == expected[i].id && answer[q][i].distance2 == expected[i].distance2;
+          Check(same, "a batch and its queries one by one");
+        }
+      }
+    }
   }
 
   {  // k = n leaves nothing to drop

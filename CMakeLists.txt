@@ -17,7 +17,7 @@ find_library(GMP_LIBRARY gmp REQUIRED)
 add_compile_options(-march=${STLSH_ARCH} -Wall -Wextra)
 
 # The library: the index and the search with a guarantee.
-add_library(stlsh STATIC src/index.cc src/law.cc src/searcher.cc)
+add_library(stlsh STATIC src/index.cc src/law.cc src/searcher.cc src/batch.cc)
 target_include_directories(stlsh PUBLIC include)
 target_link_libraries(stlsh PUBLIC OpenMP::OpenMP_CXX PRIVATE Eigen3::Eigen)
 

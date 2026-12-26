@@ -89,4 +89,20 @@ class Searcher {
   std::unique_ptr<State> state_;
 };
 
+// Answers batches of queries with one scan of the signs. The answers are those of a Searcher with the same pairs (m, t).
+class BatchSearcher {
+ public:
+  // The counts take one byte per point and query. The queries choose among the pairs with t <= 384. Other pairs need t <= 448, a multiple of 16.
+  BatchSearcher(const Index& index, const SearchOptions& options, int threads);
+  ~BatchSearcher();
+  BatchSearcher(BatchSearcher&&) noexcept;
+
+  // queries: count vectors one after the other. The k nearest points found for each, nearest first.
+  std::vector<std::vector<Neighbor>> Search(const float* queries, int count, std::vector<Statistics>* statistics = nullptr);
+
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
+
 }  // namespace stlsh
