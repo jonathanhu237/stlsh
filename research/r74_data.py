@@ -100,17 +100,18 @@ def truth(folder):
     print({k: v for k, v in info.items() if k != "hashes"}, flush=True)
 
 
-def check(root):
-    root = Path(root)
+def check(root, *sets):
+    """The files of the named sets, or of all of them, against their recorded hashes."""
+    root, sets = Path(root), sets or tuple(SETS)
     for line in (root / "r74.sha256").read_text().splitlines():
         h, name = line.split("  ")
-        if name != "permutation":
+        if name.split("/")[0] in sets:
             assert sha(root / name) == h, name
-    for ds in SETS:
+    for ds in sets:
         info = json.loads((root / ds / "truth.json").read_text())
         for f, h in info["hashes"].items():
             assert sha(root / ds / f) == h, (ds, f)
-    print("all files match", root)
+    print("all files match", root, *sets)
 
 
 if __name__ == "__main__":

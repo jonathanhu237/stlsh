@@ -8,7 +8,7 @@ builds its index inside the job with all job threads, answers the queries with o
     python3 -I r74.py summary                                     calibration image, out/r74/summary-scale.md
 
 Settings that depend on n follow each method's own rule: PQR n / 1000 lists (its paper), RaBitQ the power of two next to
-4 sqrt(n) lists (4,096 at a million points, as in its library's benchmark), STLSH M = n t / (32 d) within [512, 2048].
+4 sqrt(n) lists (4,096 at a million points, as in its library's benchmark), STLSH 4,096 directions when n / d >= 341.3, as here.
 HNSW has 32 links and a construction width of 500, SymphonyQG degree 32, both as in the main tables. All other settings
 are those of r70.py. Every rival takes its fastest setting that reaches the target on the test queries. The guaranteed
 mode of STLSH always uses alpha = 1 - target, and PQR beta = 1 - target.
@@ -23,7 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import r73  # noqa: E402  (the final program and plans of the fast mode)
-import r79  # noqa: E402  (the final guaranteed mode)
+import r79  # noqa: E402
+import r82  # noqa: E402  (the final guaranteed mode)
 import r70  # noqa: E402
 
 R74 = ROOT / "out/r74"
@@ -72,7 +73,7 @@ def stlsh_again(ds):
             f.rename(aside / f.name)
     r54.EXE, r54.TABLES = r79.OLD, r79.TABLES
     r79.once(ds, 401, 401, r79.fixed(r54.rule(ds)["rank"], 2048, LEVELS), f"{ds}-old-401", aside, checks=0)
-    r54.EXE = r79.NEW
+    r54.EXE = r82.NEW
     was, now = (r79.mean_ms(aside / f"{ds}-{x}-401.jsonl") for x in ("stlsh-f", "old"))
     print("program of round 74, bank 401: " + ", ".join(f"{p} {was[p]:.4f} -> {now[p]:.4f} ({now[p] / was[p] - 1:+.1%})" for p in sorted(was)), flush=True)
     stlsh(ds)
@@ -172,7 +173,7 @@ def summary():
         banks = [load(f)["meta"]["build_s"] for f in sorted((out34 / "raw").glob(f"{ds}-stlsh-f-*.json"))]
         if banks:
             r = load(out34 / f"raw/{ds}-stlsh-f-401.json")["meta"]  # signs, int8 row with its 16 bytes of terms, length, group, uniform
-            cost["STLSH guaranteed", n] = (float(np.mean(banks)) + rule["rule_s"], r["n"] * (2048 // 8 + 64 * math.ceil((D + 16) / 64) + 6))
+            cost["STLSH guaranteed", n] = (float(np.mean(banks)) + rule["rule_s"], r["n"] * (r82.M // 8 + 64 * math.ceil((D + 16) / 64) + 6))
         said = out34 / f"logs/{ds}-fast7.txt"  # "... build 38.0 s, index 1.465 GB ..." for every bank
         got = re.findall(r" build ([0-9.]+) s, index ([0-9.]+) GB", said.read_text()) if said.exists() else []
         if got:

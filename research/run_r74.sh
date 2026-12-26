@@ -27,7 +27,8 @@ case ${1:-} in
   ahead) submit ahead 0:40:00 "bash run_r74.sh job-visit ahead $2" -9000 ;;
   fast) submit fast 2:30:00 "bash run_r74.sh job-fast $2" -9100 ;;
   trial) submit trial 1:00:00 "bash run_r74.sh job-scale deep100k-r74" -6500 ;;
-  scale) submit scale 10:00:00 "bash run_r74.sh job-scale 'deep100k-r74@ours deep1m-r74 deep10m-r74'" -1000 "${2:-}" ;;
+  small) submit scale100k 1:00:00 "bash run_r74.sh job-scale deep100k-r74@ours" -1000 "${2:-}" ;;  # our rows of the smallest set alone, which also tries the script
+  scale) submit scale 10:00:00 "bash run_r74.sh job-scale 'deep100k-r74 deep1m-r74 deep10m-r74'" -1000 "${2:-}" ;;
   job-visit)
     job=${SLURM_JOB_ID:?}; shift
     only=all; [[ ! $1 =~ ^(ahead|final|prof|gate|blocks|trees|confirm)$ ]] || { only=$1; shift; }
@@ -111,13 +112,13 @@ case ${1:-} in
     job=${SLURM_JOB_ID:?} sets=$2
     mkdir -p out/r74/raw out/diag/r74 out/r54 out/diag/r54 out/r34/raw out/r34/logs out/rank
     scontrol show job "$job" > "out/r74/alloc-scale-$job.txt"; grep -q "OverSubscribe=NO" "out/r74/alloc-scale-$job.txt"
-    sha256sum -c --quiet src74/sources.sha256; sha256sum -c --quiet src78/sources.sha256
-    [[ -x src74/stlsh_r74 && -x src78/stlsh_r78 && -x fast/fast7 ]]
-    sha256sum r74.py r79.py r74_data.py r73.py r70.py r54.py r43.py r44.py r35.py r34.py r32.py r31.py r34_lib.py pqr_disk.py summarize_r34.py run_r74.sh \
-      slurm_run.sh slurm_py.sh cg_sample.sh fast/fast7.cc fast/scan7.h fast/fast7 src74/stlsh_r74 src78/stlsh_r78 hnsw_time_r31 pqr_time_r31 > "out/r74/sources-scale-$job.sha256"
+    sha256sum -c --quiet src74/sources.sha256; sha256sum -c --quiet src81/sources.sha256
+    [[ -x src74/stlsh_r74 && -x src81/stlsh_r81 && -x fast/fast7 ]]
+    sha256sum r74.py r82.py r79.py r74_data.py r73.py r70.py r54.py r43.py r44.py r35.py r34.py r32.py r31.py r34_lib.py pqr_disk.py summarize_r34.py run_r74.sh \
+      slurm_run.sh slurm_py.sh cg_sample.sh fast/fast7.cc fast/scan7.h fast/fast7 src74/stlsh_r74 src81/stlsh_r81 hnsw_time_r31 pqr_time_r31 out/diag/r81/tables/{count,depth}{192,384}-* > "out/r74/sources-scale-$job.sha256"
     src=deep
     [[ -e out/data/deep10m-r74/base.bin ]] || py subsets r74_data.py subsets /nl/deep10m out/data/raw/deep-test-q10000.bin out/data
-    py check r74_data.py check out/data
+    py check r74_data.py check out/data $(for e in $sets; do echo "${e%@*}"; done)
     for entry in $sets; do
       src=${entry%@*}
       if [[ $entry == *@ours ]]; then  # the rivals were timed before, only our rows run
@@ -138,7 +139,7 @@ case ${1:-} in
           symqg) py symqg r74.py lib "$src" rabitq-symqg-raw ;;
         esac
       done
-      py summary r74.py summary
+      (py summary r74.py summary) || log "SUMMARY FAILED $src"
     done
     sha256sum -c --quiet "out/r74/sources-scale-$job.sha256"
     log done ;;
