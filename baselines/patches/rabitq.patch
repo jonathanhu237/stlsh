@@ -1,0 +1,31 @@
+diff --git a/src/fastscan/query.cpp b/src/fastscan/query.cpp
+index 748fe50..c992cc8 100644
+--- a/src/fastscan/query.cpp
++++ b/src/fastscan/query.cpp
+@@ -1,5 +1,6 @@
+ #include "rabitqlib/fastscan/query.hpp"
+ 
++#include <cstdlib>
+ #include <cstddef>
+ #include <cstdint>
+ #include <numeric>
+@@ -207,11 +208,18 @@ void SplitBatchQuery<T>::reset(
+     G_error_ = 0;
+ }
+ 
++// RABITQ_EPS replaces the constant 1.9 of the error bound at query time. The stored factor holds 1.9 and is only ever
++// multiplied by G_error_, so scaling G_error_ equals building the index with another constant. Unset, nothing changes.
++static const float kMargin = [] {
++    const char* v = std::getenv("RABITQ_EPS");
++    return v ? static_cast<float>(std::atof(v) / 1.9) : 1.0F;
++}();
++
+ template <typename T>
+ void SplitBatchQuery<T>::set_g_add(T residual_norm, T query_centroid_ip) {
+     if (metric_type_ == METRIC_L2) {
+         G_add_ = residual_norm * residual_norm;
+-        G_error_ = residual_norm;
++        G_error_ = residual_norm * kMargin;
+     } else if (metric_type_ == METRIC_IP) {
+         G_add_ = -query_centroid_ip;
+         G_error_ = residual_norm;

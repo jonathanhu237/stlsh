@@ -1,0 +1,271 @@
+diff --git a/include/DETLSH.h b/include/DETLSH.h
+index 01fc995..4a60a20 100644
+--- a/include/DETLSH.h
++++ b/include/DETLSH.h
+@@ -9,6 +9,7 @@
+ #include <stdlib.h>
+ #include <signal.h>
+ #include <unistd.h>
++#include <sys/wait.h>
+ #include <math.h>
+ #include <getopt.h>
+ #include <time.h>
+diff --git a/src/main/DETLSH.cpp b/src/main/DETLSH.cpp
+index fe6bf8d..ed08217 100644
+--- a/src/main/DETLSH.cpp
++++ b/src/main/DETLSH.cpp
+@@ -53,6 +53,8 @@ int main (int argc, char **argv)
+     float search_radius = 1;
+     int max_candidate_size = 1;
+     int sample_size = 1;
++    char * result_file = NULL;
++    char * settings_arg = NULL;
+ 
+     while (1)
+     {
+@@ -82,6 +84,8 @@ int main (int argc, char **argv)
+             {"search-radius", required_argument, 0, 'F'},
+             {"max-candidate-size", required_argument, 0, 'G'},
+             {"groundtruth", required_argument, 0, 'H'},
++            {"result-file", required_argument, 0, 'R'},
++            {"settings", required_argument, 0, 'S'},
+             {NULL, 0, NULL, 0}
+         };
+ 
+@@ -175,6 +179,12 @@ int main (int argc, char **argv)
+             case 'H':
+                 groundtruth = optarg;
+                 break;
++            case 'R':
++                result_file = optarg;
++                break;
++            case 'S':
++                settings_arg = optarg;
++                break;
+ 
+                 printf("Usage:\n\
+                 \t--dataset XX \t\t\tThe path to the dataset file\n\
+@@ -579,7 +589,8 @@ int main (int argc, char **argv)
+     std::normal_distribution<float> nd;
+ 
+     struct timeval start, end;
+-    long query_all, index_all;
++    // Initialised: they were read before being set (undefined behaviour).
++    long query_all = 0, index_all = 0, projection_all = 0;
+ 
+     // Load data
+     dataset_size = dataset_size - 100;
+@@ -589,6 +600,7 @@ int main (int argc, char **argv)
+     std::cout << "Actual memory usage before indexing: " << getCurrentRSS() / 1000000 << " MB" << std::endl;
+ 
+     // Generate LSH representations
++    gettimeofday(&start, NULL);
+     for (int num_l = 0; num_l < l_size; num_l++)
+     {
+         std::cout << "Generating LSH vectors and calculating the LSH representation for all data in the " << num_l << "th index tree." << std::endl;
+@@ -633,6 +645,9 @@ int main (int argc, char **argv)
+         }
+     }
+ 
++    gettimeofday(&end, NULL);
++    projection_all += (1000000 * (end.tv_sec - start.tv_sec) + end.tv_usec - start.tv_usec);
++
+     // Encoding and indexing
+     gettimeofday(&start, NULL);
+     for (int num_l = 0; num_l < l_size; num_l++)
+@@ -668,6 +683,60 @@ int main (int argc, char **argv)
+     int memory_after_indexing = getCurrentRSS() / 1000000;
+     std::cout << "Actual memory usage after indexing: " << getCurrentRSS() / 1000000 << " MB" << std::endl;
+ 
++    // --settings r1:m1,r2:m2,... runs several (search-radius, max-candidate-size) settings on one
++    // build. Each setting runs the unchanged query code below in a forked child, so every setting
++    // starts from the same freshly built index and its allocations do not pile up.
++    std::vector<std::pair<float, int> > query_settings;
++    if (settings_arg != NULL) {
++        std::string arg(settings_arg);
++        size_t pos = 0;
++        while (pos < arg.size()) {
++            size_t comma = arg.find(',', pos);
++            if (comma == std::string::npos) comma = arg.size();
++            std::string item = arg.substr(pos, comma - pos);
++            size_t colon = item.find(':');
++            if (colon == std::string::npos) {
++                fprintf(stderr, "Bad --settings item %s\n", item.c_str());
++                exit(-1);
++            }
++            query_settings.push_back(std::make_pair(atof(item.substr(0, colon).c_str()), atoi(item.substr(colon + 1).c_str())));
++            pos = comma + 1;
++        }
++    } else {
++        query_settings.push_back(std::make_pair(search_radius, max_candidate_size));
++    }
++    int setting_index = 0;
++    for (size_t s = 0; s < query_settings.size(); s++) {
++        std::cout << std::flush;
++        fflush(stdout);
++        fflush(stderr);
++        pid_t pid = fork();
++        if (pid < 0) {
++            perror("fork");
++            exit(-1);
++        }
++        if (pid == 0) {
++            search_radius = query_settings[s].first;
++            max_candidate_size = query_settings[s].second;
++            setting_index = s;
++            break;
++        }
++        int status = 0;
++        waitpid(pid, &status, 0);
++        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
++            fprintf(stderr, "Setting %zu failed\n", s);
++        }
++        if (s + 1 == query_settings.size()) {
++            return 0;
++        }
++    }
++    std::cout << "=== setting " << setting_index << " search-radius " << search_radius
++              << " max-candidate-size " << max_candidate_size << std::endl;
++    std::string result_path = result_file == NULL ? std::string() : std::string(result_file);
++    if (result_file != NULL && settings_arg != NULL) {
++        result_path += "." + std::to_string(setting_index);
++    }
++
+     // Load and generate LSH representations for queries
+     std::cout << "Load and generate LSH representations for queries." << std::endl;
+     FILE *ifile_query;
+@@ -704,6 +773,10 @@ int main (int argc, char **argv)
+         }
+     }
+ 
++    // Time the query projection too: it is part of answering a query.
++    struct timeval start_phase_q, end_phase_q;
++    long query_phase0 = 0, query_phase1 = 0, query_phase2 = 0, query_phase3 = 0;
++    gettimeofday(&start_phase_q, NULL);
+     for (int q_loaded = 0; q_loaded < queries_size; q_loaded++)
+     {
+         data_type * querypoint = (data_type *)malloc(sizeof(data_type) * data_dimensionality);
+@@ -722,9 +795,11 @@ int main (int argc, char **argv)
+             }  
+         }                             
+     } 
+-
+-    struct timeval start_phase_q, end_phase_q;
+-    long query_phase1, query_phase2, query_phase3;
++    gettimeofday(&end_phase_q, NULL);
++    query_phase0 += (1000000 * (end_phase_q.tv_sec - start_phase_q.tv_sec) + end_phase_q.tv_usec - start_phase_q.tv_usec);
++    query_all += query_phase0;
++    std::vector<int> num_candidates(queries_size, 0);
++    std::vector<float> last_leaf_lb(queries_size, 0);
+     
+     std::cout << "-----------------Start query-----------------" << std::endl;
+     // The first step of query: generate the priority queue of candidate leaf nodes for each query
+@@ -814,6 +889,7 @@ int main (int argc, char **argv)
+                 if (mindist == FLT_MAX) {
+                     break;
+                 }
++                last_leaf_lb[q_loaded] = mindist;
+ 
+                 for (int i = 0; i < index_query_results[mindist_index].result[num_queue[mindist_index]]->node->buffer->partial_buffer_size; i++)
+                 {
+@@ -936,6 +1012,7 @@ int main (int argc, char **argv)
+                 data_loaded += candidate_each_thread[i].size();
+             }
+         }
++        num_candidates[q_loaded] = data_loaded;
+         gettimeofday(&end_phase_q, NULL);
+         query_phase2 += (1000000 * (end_phase_q.tv_sec - start_phase_q.tv_sec) + end_phase_q.tv_usec - start_phase_q.tv_usec);
+ 
+@@ -968,12 +1045,36 @@ int main (int argc, char **argv)
+     }
+ 
+     std::cout << "The indexing footprint is: " << memory_after_indexing - memory_before_indexing << "MB" << std::endl;
++    std::cout << "The time of computing LSH projections for all data is: " << projection_all / 1000.0 << "ms." << std::endl;
+     std::cout << "The total time of encoding and indexing phase is: " << index_all / 1000.0 << "ms." << std::endl;
+     std::cout << "The average query time is " << query_all / queries_size / 1000.0 << "ms." << std::endl;
++    std::cout << "The average time of query phase0 is " << query_phase0 / queries_size / 1000.0 << "ms." << std::endl;
+     std::cout << "The average time of query phase1 is " << query_phase1 / queries_size / 1000.0 << "ms." << std::endl;
+     std::cout << "The average time of query phase2 is " << query_phase2 / queries_size / 1000.0 << "ms." << std::endl;
+     std::cout << "The average time of query phase3 is " << query_phase3 / queries_size / 1000.0 << "ms." << std::endl;
+ 
++    double avg_candidates = 0;
++    for (int i = 0; i < queries_size; i++) avg_candidates += num_candidates[i];
++    std::cout << "The average number of candidates is " << avg_candidates / queries_size << std::endl;
++
++    // One line per query: number of candidates, lower bound of the last leaf used (single-thread
++    // path only), then the ids of the returned points (at most k-size).
++    if (result_file != NULL) {
++        FILE *ofile = fopen(result_path.c_str(), "w");
++        if (ofile == NULL) {
++            fprintf(stderr, "Cannot write %s\n", result_path.c_str());
++            exit(-1);
++        }
++        for (int i = 0; i < queries_size; i++) {
++            fprintf(ofile, "%d %g", num_candidates[i], last_leaf_lb[i]);
++            for (int j = 0; j < std::min(k_size, num_candidates[i]); j++) {
++                fprintf(ofile, " %ld", nodes[i][j].currentposition);
++            }
++            fprintf(ofile, "\n");
++        }
++        fclose(ofile);
++    }
++
+     std::cout << "-----------------Loading groundtruth-----------------" << std::endl;
+     FILE *ifile_groundtruth;
+     ifile_groundtruth = fopen (groundtruth,"rb");
+@@ -993,12 +1094,14 @@ int main (int argc, char **argv)
+ 
+     for (int i = 0; i < queries_size; i++)
+     {
++        // A query can end with fewer than k candidates when the radius is small: do not read past them.
++        int returned = std::min(k_size, num_candidates[i]);
+         int * obtained_result = new int[k_size];
+-        for (int j = 0; j < k_size; j++) {
++        for (int j = 0; j < returned; j++) {
+             obtained_result[j] = nodes[i][j].currentposition;
+         }
+ 
+-        for (int z = 0; z < k_size; z++) {
++        for (int z = 0; z < returned; z++) {
+             for (int t = 0; t < k_size; t++) {
+                 if (obtained_result[z] == groundtruth_result[i][t]) {
+                     retrived_data_num++;
+@@ -1009,10 +1112,12 @@ int main (int argc, char **argv)
+     }
+ 
+     float ratio = 0.0f;
++    long ratio_terms = 0;
+     for (int i = 0; i < queries_size; i++)
+     {
+-        for (int j = 0; j < k_size; j++)
++        for (int j = 0; j < std::min(k_size, num_candidates[i]); j++)
+         {
++            ratio_terms++;
+             float groundtruth_square_dist = euclidean_distance(idx_lsh[0]->query_points[i], &(rawfile[groundtruth_result[i][j] * data_dimensionality]), data_dimensionality);
+             float obtained_square_dist = euclidean_distance(idx_lsh[0]->query_points[i], &(rawfile[nodes[i][j].currentposition * data_dimensionality]), data_dimensionality);
+             if (groundtruth_square_dist == 0.0) {
+@@ -1024,7 +1129,7 @@ int main (int argc, char **argv)
+     }
+ 
+     float recall_value = float(retrived_data_num) / (queries_size*k_size);
+-    float overall_ratio = ratio / (queries_size * k_size);
++    float overall_ratio = ratio / std::max(ratio_terms, 1L);
+ 
+     std::cout << "The average recall value is: " << recall_value << std::endl;
+     std::cout << "The overall ratio is: " << overall_ratio << std::endl;
+@@ -1286,6 +1391,10 @@ float euclidean_distance_SIMD(float * t, float * s, int size) {
+     return distance;
+ }
+ 
++// The AVX-512 helpers below are only called on the multi-threaded path (cpu-type > 1).
++// Compile them for AVX-512 explicitly so the file also builds on CPUs without it.
++#pragma GCC push_options
++#pragma GCC target("avx512f,avx512dq,avx512bw")
+ namespace faiss {
+ 
+ // reads 0 <= d < 4 floats as __m128
+@@ -1697,3 +1806,4 @@ jaccard_AVX512(const uint8_t * a, const uint8_t * b, size_t n) {
+ }
+ 
+ } // namespace faiss
++#pragma GCC pop_options

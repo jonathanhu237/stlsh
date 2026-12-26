@@ -1,0 +1,461 @@
+diff --git a/pmlsh/Makefile b/pmlsh/Makefile
+index f07d077..8e2318c 100644
+--- a/pmlsh/Makefile
++++ b/pmlsh/Makefile
+@@ -1,4 +1,4 @@
+-CC=g++ -O3 -std=c++14
++CC=g++ -O3 -march=native -std=c++14
+ SRCS=$(wildcard src/*.cpp)
+ 
+ pmlsh:$(SRCS)
+diff --git a/pmlsh/src/Config.cpp b/pmlsh/src/Config.cpp
+index d302283..c9616ec 100644
+--- a/pmlsh/src/Config.cpp
++++ b/pmlsh/src/Config.cpp
+@@ -3,7 +3,8 @@
+ string Config::dataSetName = "mnist";
+ int Config::lowDim = 15;
+ int Config::highDim = 59800;
+-int Config::KNN = 100;
++int Config::KNN = 50;
++unsigned Config::seed = 1;
+ int Config::N = 10000;
+ 
+ string Config::highDataFilePath = "E:\\Dataset_for_c\\" + dataSetName + ".data_all";
+diff --git a/pmlsh/src/Config.h b/pmlsh/src/Config.h
+index 70efbb6..6e7b7e0 100644
+--- a/pmlsh/src/Config.h
++++ b/pmlsh/src/Config.h
+@@ -33,6 +33,7 @@ public:
+ 	static DATATYPE alpha1;
+ 	static DATATYPE search_Radius;
+ 	static int KNN;
++	static unsigned seed;
+ 
+ 	//pm-tree
+ 	static int M_NUM;
+diff --git a/pmlsh/src/E2LSH.cpp b/pmlsh/src/E2LSH.cpp
+index 8e25f76..59e23e2 100644
+--- a/pmlsh/src/E2LSH.cpp
++++ b/pmlsh/src/E2LSH.cpp
+@@ -21,7 +21,7 @@ vector<DATATYPE> E2LSH::getHashVal(const vector<DATATYPE>& domin, Config& config
+ 
+ void E2LSH::constructParam(Config& config)
+ {
+-	mt19937 rng(unsigned(time(0)));
++	mt19937 rng(Config::seed); // was unsigned(time(0)): fixed seed for reproducible runs
+ 	hash_a.resize(config.lowDim);
+ 
+ 	std::normal_distribution<float> nd;
+diff --git a/pmlsh/src/Metric.cpp b/pmlsh/src/Metric.cpp
+index 64e393d..fe1f695 100644
+--- a/pmlsh/src/Metric.cpp
++++ b/pmlsh/src/Metric.cpp
+@@ -15,7 +15,8 @@ Metric::~Metric()
+ vector<DATATYPE> Metric::calRecallAll(Real_Result& real_result_,vector <vector<pair<DATATYPE, int>>>& query_res_) {
+ 
+ 	int a[] = { 1,10,20,30,40,50,60,70,80,90,100 };
+-	vector<int> knn_recall(a, a + sizeof(a) / sizeof(a[0]));
++	vector<int> knn_recall;
++	for (int x : a) if (x <= Config::KNN) knn_recall.push_back(x);
+ 	int maxKNN = a[sizeof(a) / sizeof(a[0]) - 1];
+ 	vector<DATATYPE> res;
+ 
+@@ -56,7 +57,8 @@ DATATYPE Metric::Cal_Recall(int targetKnn_,Real_Result & real_result_, vector<ve
+ vector<DATATYPE> Metric::calOverRatioAll(Real_Result& real_result_, vector <vector<pair<DATATYPE, int>>>& query_res_) 
+ {
+ 	int a[] = { 1,10,20,30,40,50,60,70,80,90,100 };
+-	vector<int> knn_Ratio(a, a + sizeof(a) / sizeof(a[0]));
++	vector<int> knn_Ratio;
++	for (int x : a) if (x <= Config::KNN) knn_Ratio.push_back(x);
+ 	int maxKNN = a[sizeof(a) / sizeof(a[0]) - 1];
+ 	vector<DATATYPE> res;
+ 	for (int c = 0; c < knn_Ratio.size(); ++c) {
+diff --git a/pmlsh/src/MyFunc.h b/pmlsh/src/MyFunc.h
+index a2a60c0..851ba87 100644
+--- a/pmlsh/src/MyFunc.h
++++ b/pmlsh/src/MyFunc.h
+@@ -2,7 +2,8 @@
+ #include <vector>
+ #include <algorithm>
+ #include <fstream>
+-#include <boost/math/distributions/chi_squared.hpp>
++#include <cmath>
++#include <cfloat>
+ #include "Config.h"
+ 
+ #if defined(unix) || defined(__unix__)
+@@ -17,10 +18,44 @@ using namespace std;
+ class MyFunc
+ {
+ public:
++	// sqrt of the (1 - alpha1) quantile of chi^2(lowDim). Self-contained replacement for
++	// boost::math::quantile(boost::math::chi_squared(lowDim), 1 - alpha1) (Boost is not
++	// available on the build machines): regularized lower incomplete gamma P(k/2, x/2)
++	// (series / continued fraction) inverted by bisection in double precision.
++	static double Chi2Cdf(double k, double x)
++	{
++		if (x <= 0) return 0.0;
++		double a = k / 2.0, z = x / 2.0, gln = std::lgamma(a);
++		if (z < a + 1.0) {
++			double ap = a, sum = 1.0 / a, del = sum;
++			for (int n = 0; n < 100000; ++n) {
++				ap += 1.0; del *= z / ap; sum += del;
++				if (std::fabs(del) < std::fabs(sum) * 1e-16) break;
++			}
++			return sum * std::exp(-z + a * std::log(z) - gln);
++		}
++		double b = z + 1.0 - a, c = 1.0 / DBL_MIN, d = 1.0 / b, h = d;
++		for (int i = 1; i < 100000; ++i) {
++			double an = -i * (i - a);
++			b += 2.0;
++			d = an * d + b; if (std::fabs(d) < DBL_MIN) d = DBL_MIN;
++			c = b + an / c; if (std::fabs(c) < DBL_MIN) c = DBL_MIN;
++			d = 1.0 / d;
++			double del = d * c;
++			h *= del;
++			if (std::fabs(del - 1.0) < 1e-16) break;
++		}
++		return 1.0 - std::exp(-z + a * std::log(z) - gln) * h;
++	}
+ 	static DATATYPE  Ccal_thresh(int lowDim, DATATYPE alpha1)
+ 	{
+-		boost::math::chi_squared chi(lowDim);
+-		return sqrt(boost::math::quantile(chi, 1 - alpha1));
++		double p = 1.0 - (double)alpha1, lo = 0.0, hi = 1.0;
++		while (Chi2Cdf(lowDim, hi) < p) hi *= 2.0;
++		for (int it = 0; it < 200; ++it) {
++			double mid = 0.5 * (lo + hi);
++			if (Chi2Cdf(lowDim, mid) < p) lo = mid; else hi = mid;
++		}
++		return sqrt(0.5 * (lo + hi));
+ 
+ 	}
+ 	static DATATYPE Cal_Euclidean_distance(const DATATYPE * a, const DATATYPE * b, int dim);
+diff --git a/pmlsh/src/main.cpp b/pmlsh/src/main.cpp
+index 1f9747e..d54b9fb 100644
+--- a/pmlsh/src/main.cpp
++++ b/pmlsh/src/main.cpp
+@@ -9,6 +9,10 @@
+ #include "pmLsh.h"
+ #include<set>
+ #include <string>
++#include <chrono>
++#include <cstdlib>
++#include <cstdio>
++#include <sstream>
+ 
+ #define RESET   "\033[0m"
+ #define BLACK   "\033[30m"      /* Black */
+@@ -30,6 +34,33 @@
+ 
+ void load_data();
+ 
++// Comma-separated list of numbers ("0.05,0.1,0.2").
++static vector<double> parseList(const char* s)
++{
++	vector<double> v;
++	std::stringstream ss(s);
++	string item;
++	while (std::getline(ss, item, ',')) if (!item.empty()) v.push_back(std::atof(item.c_str()));
++	return v;
++}
++
++// Resident set size of this process in bytes (Linux), 0 if unknown.
++static long long rssBytes()
++{
++	FILE* f = fopen("/proc/self/status", "r");
++	if (!f) return 0;
++	char line[256];
++	long long kb = 0;
++	while (fgets(line, sizeof(line), f)) {
++		if (sscanf(line, "VmRSS: %lld kB", &kb) == 1) break;
++	}
++	fclose(f);
++	return kb * 1024;
++}
++
++E2LSH* g_e2lsh = NULL;
++double g_hash_base_s = 0;
++
+ Real_Result real_result;
+ DataMetric lowData;	
+ DataMetric lowQueryData;
+@@ -44,7 +75,7 @@ int main(int argc, char const* argv[])
+ 	Config::dataSetName = "audio";
+ 	Config::lowDim = 15;
+ 	Config::highDim = 192;
+-	Config::KNN = 100;
++	Config::KNN = 50; // was 100; the comparison uses k = 50
+ 	Config::N = 54187;
+ 	//pivot
+ 	Config::pivotNum = 5;
+@@ -54,8 +85,9 @@ int main(int argc, char const* argv[])
+ 	Config::c_appro = 1.5;
+ 	Config::T = 0.1;
+ 	Config::alpha1 = 0.01;
+-	Config::t = MyFunc::Ccal_thresh(Config::lowDim, Config::alpha1);
+ 	Config::search_Radius = 3.0;
++	// (Config::t is computed per setting below, after argv is parsed, since it depends on m and alpha1)
++	vector<double> cList(1, Config::c_appro), betaList(1, Config::T), alphaList(1, Config::alpha1);
+ 	
+ 	//if (argc != 8) {
+ 	//	std::cout << "Usage: pmlsh datasetName n dim m c beta R_min \n\n";
+@@ -64,7 +96,9 @@ int main(int argc, char const* argv[])
+ 
+ 	//mnist 59800 784 15 1.5 0.2 20.0
+ 	//audio 54187 192 15 1.5 0.2 1.0
+-	//0.alg 1.dataset 2.n 3.dim 4.m 5.c 6.T 7.R_min
++	//0.alg 1.dataset 2.n 3.dim 4.m 5.c 6.T 7.R_min [8.alpha1 [9.seed]]
++	// c, T (beta) and alpha1 may be comma-separated lists of equal length (or length 1, which is
++	// broadcast): the index is built once and each setting is queried in turn.
+ 	if (argc > 1) {
+ 		Config::dataSetName = argv[1];
+ 		if (argc > 2) {
+@@ -74,19 +108,23 @@ int main(int argc, char const* argv[])
+ 		}
+ 
+ 		if (argc > 5) {
+-			Config::c_appro = std::atof(argv[5]);
+-			Config::T = std::atof(argv[6]);
++			cList = parseList(argv[5]);
++			betaList = parseList(argv[6]);
+ 			Config::search_Radius = std::atof(argv[7]);
+ 		}
++		if (argc > 8) alphaList = parseList(argv[8]);
++		if (argc > 9) Config::seed = (unsigned)std::strtoul(argv[9], NULL, 10);
+ 	}
+ 	else {
+ 		std::cout << "Using the default configuration!\n\n";
+ 	}
+ 
+ 	#if defined(unix) || defined(__unix__)
+-		Config::highDataFilePath = "./../dataset/" + Config::dataSetName + ".data_all";
+-		Config::highQueryFilePath = "./../dataset/" + Config::dataSetName + ".data_all_query";
+-		Config::knnResultFilePath = "./../dataset/ANN/" + Config::dataSetName + "_result_pmlsh.txt";
++		// PMLSH_DATASET_DIR overrides the dataset folder (default ./../dataset/, as before).
++		string datasetDir = getenv("PMLSH_DATASET_DIR") ? string(getenv("PMLSH_DATASET_DIR")) + "/" : string("./../dataset/");
++		Config::highDataFilePath = datasetDir + Config::dataSetName + ".data_all";
++		Config::highQueryFilePath = datasetDir + Config::dataSetName + ".data_all_query";
++		Config::knnResultFilePath = datasetDir + "ANN/" + Config::dataSetName + "_result_pmlsh.txt";
+ 	#else
+ 		Config::highDataFilePath = "E:\\Dataset_for_c\\" + Config::dataSetName + ".data_all";
+ 		Config::highQueryFilePath = "E:\\Dataset_for_c\\" + Config::dataSetName + ".data_all_query";
+@@ -99,6 +137,14 @@ int main(int argc, char const* argv[])
+ 	std::cout << "c=        " << Config::c_appro << std::endl;
+ 	std::cout << "k=        " << Config::KNN << std::endl;
+ 	std::cout << "m=        " << Config::lowDim << std::endl;
++	std::cout << "R_min=    " << Config::search_Radius << std::endl;
++	std::cout << "seed=     " << Config::seed << std::endl;
++	size_t nSet = max(cList.size(), max(betaList.size(), alphaList.size()));
++	if ((cList.size() != 1 && cList.size() != nSet) || (betaList.size() != 1 && betaList.size() != nSet)
++		|| (alphaList.size() != 1 && alphaList.size() != nSet)) {
++		std::cout << "c, beta and alpha1 lists must have equal length (or length 1)\n";
++		exit(-1);
++	}
+ 
+ 	if (Config::N > 9000000) {
+ 		Config::MLeaf = 64;
+@@ -112,11 +158,26 @@ int main(int argc, char const* argv[])
+ 
+ 	load_data();
+ 	pmLsh myPmlsh;
++	long long rss0 = rssBytes();
++	auto b0 = std::chrono::steady_clock::now();
+ 	myPmlsh.constructIndex(lowData);
++	double tree_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - b0).count();
++	long long rss1 = rssBytes();
++	// build_s = projecting the base data (hashing) + inserting it into the PM-tree, wall clock.
++	// index_bytes = RSS growth while building the PM-tree (the projected base vectors are not counted).
++	printf("BUILD hash_s=%.6f tree_s=%.6f build_s=%.6f index_bytes=%lld rss_bytes=%lld n=%d\n",
++		g_hash_base_s, tree_s, g_hash_base_s + tree_s, rss1 - rss0, rss1, highData.size());
++	fflush(stdout);
+ 
+-	lowQueryData.resize(100);
+ 	highQueryData.resize(100);
+-	myPmlsh.improvedSearchWithKth(highData, highQueryData, lowQueryData, real_result);
++	for (size_t s = 0; s < nSet; ++s) {
++		Config::c_appro = cList[cList.size() == 1 ? 0 : s];
++		Config::alpha1 = alphaList[alphaList.size() == 1 ? 0 : s];
++		Config::T = betaList[betaList.size() == 1 ? 0 : s] * highData.size();
++		Config::t = MyFunc::Ccal_thresh(Config::lowDim, Config::alpha1);
++		myPmlsh.improvedSearchWithKth(highData, highQueryData, g_e2lsh, real_result, (int)s);
++	}
++	delete g_e2lsh;
+ }
+ 
+ void load_data()
+@@ -129,12 +190,14 @@ void load_data()
+ 
+ 	cout << "HASHING...\n";
+ 	timer.restart();
++	auto h0 = std::chrono::steady_clock::now();
+ 	E2LSH* e2lsh = new E2LSH;
+ 	Config config;
+ 	e2lsh->constructTable(config);
+ 	//e2lsh->showInfo();
+ 	lowData.lowerDimFromAnother(highData, e2lsh, config);
+-	lowQueryData.lowerDimFromAnother(highQueryData, e2lsh, config);
++	// The queries are no longer projected here: each query is projected inside the timed query loop.
++	g_hash_base_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - h0).count();
+ 	cout << "FINISH HASHING WITH TIME: " << timer.elapsed() << " s.\n\n";
+ 
+ 	//cout << "Loading knn result\n";
+@@ -144,8 +207,7 @@ void load_data()
+ 		cout << "highData size "<< highData.size()<<" is not same as lowData size "<< lowData.size() << endl;
+ 		exit(-1);
+ 	}		
+-	Config::T = Config::T * highData.size();
+-	delete e2lsh;
++	g_e2lsh = e2lsh; // kept alive for the query projections
+ 
+ 	
+ }
+diff --git a/pmlsh/src/pmLsh.cpp b/pmlsh/src/pmLsh.cpp
+index c51c3f8..6951681 100644
+--- a/pmlsh/src/pmLsh.cpp
++++ b/pmlsh/src/pmLsh.cpp
+@@ -2,9 +2,11 @@
+ #include "MyFunc.h"
+ #include <ctime>
+ #include <queue>
++#include <chrono>
++#include <cstdio>
+ 
+ 
+-void pmLsh::improvedSearchWithKth(DataMetric& highData, DataMetric& highQueryData, DataMetric& lowQueryData, Real_Result& real_result)
++void pmLsh::improvedSearchWithKth(DataMetric& highData, DataMetric& highQueryData, E2LSH* e2lsh, Real_Result& real_result, int settingId)
+ {
+ 	/*ËÑË÷*/
+ #if defined(unix) || defined(__unix__)
+@@ -16,8 +18,14 @@ void pmLsh::improvedSearchWithKth(DataMetric& highData, DataMetric& highQueryDat
+ 	ofstream outall(file_all.c_str(), ios::app);
+ 	if (outfile && outall) {
+ 		cout << "\nRUNNING PM-LSH ...\n\n";
++		const int nq = highQueryData.size();
++		Config config;
++		vector<DATATYPE> lowQuery;
++		vector<double> qtime_ms(nq, 0.0);
++		vector<int> qfound(nq, 0);
++		double wall_total_ms = 0;
+ 		queryResult.clear();
+-		queryResult.resize(lowQueryData.size());
++		queryResult.resize(nq);
+ 		vector<DATATYPE> all_recall;
+ 		vector<DATATYPE> all_overRatio;
+ 		DATATYPE all_cost = 0;
+@@ -27,34 +35,40 @@ void pmLsh::improvedSearchWithKth(DataMetric& highData, DataMetric& highQueryDat
+ 		time.restart();
+ 		float averageRangeCount = 0;
+ 
+-		progress_display pd(lowQueryData.size());
+-		for (int i = 0; i < lowQueryData.size(); ++i) {
++		progress_display pd(nq);
++		for (int i = 0; i < nq; ++i) {
++			// Wall-clock timer per query: projection of the query + whole search + result extraction.
++			auto q_start = std::chrono::steady_clock::now();
++			lowQuery = e2lsh->getHashVal(highQueryData[i], config);
+ 			DATATYPE cost = 0;
+ 			std::priority_queue<knnPair> cand;
+ 			vector<bool> visitFlag(highData.size(), false);
+-			queryResult[i].reserve(highData.size());
+-			vector<pair<DATATYPE, int>> singleQueryResult;
+-			singleQueryResult.reserve(highData.size());
++			// (removed: queryResult[i].reserve(n) and an unused n-sized singleQueryResult buffer;
++			//  both were per-query O(n) allocations unrelated to the algorithm)
+ 			DATATYPE range = Config::search_Radius;
+ 			std::priority_queue<knnPair, std::vector<knnPair>, greater<knnPair>> buffer;
+ 
+ 			myIndex->reset(highData.size());
+ 			while (!myIndex->isCompleteIncrementalRangeSearch(range)) {
+-				myIndex->improvedRangeSearch1(highQueryData[i], highData, lowQueryData[i], range, buffer, cand, cost, visitFlag);
++				myIndex->improvedRangeSearch1(highQueryData[i], highData, lowQuery, range, buffer, cand, cost, visitFlag);
+ 				range *= sqrt(Config::c_appro);
+ 				averageRangeCount++;
+ 			}
+-			queryResult[i].resize(Config::KNN);
++			queryResult[i].resize(Config::KNN, make_pair((DATATYPE)-1, -1));
++			qfound[i] = cand.size();
+ 			int t = Config::KNN - 1;
+ 			while (!cand.empty()) {
+ 				queryResult[i][t--] = make_pair(cand.top().dist, cand.top().id);
+ 				cand.pop();
+ 			}
++			auto q_end = std::chrono::steady_clock::now();
++			qtime_ms[i] = std::chrono::duration<double, std::milli>(q_end - q_start).count();
++			wall_total_ms += qtime_ms[i];
+ 			all_cost += cost;
+ 
+ 			++pd;
+ 		}
+-		averageRangeCount = averageRangeCount / lowQueryData.size();
++		averageRangeCount = averageRangeCount / nq;
+ 		query_time = time.elapsed();
+ 		all_recall = Metric::calRecallAll(real_result, queryResult);
+ 		all_overRatio = Metric::calOverRatioAll(real_result, queryResult);
+@@ -63,11 +77,25 @@ void pmLsh::improvedSearchWithKth(DataMetric& highData, DataMetric& highQueryDat
+ 
+ 		int id = Config::KNN / 10;
+ 
+-		std::cout << "AVG QUERY TIME:    " << query_time / lowQueryData.size() * 1000 << "ms." << std::endl << std::endl;
++		std::cout << "AVG QUERY TIME:    " << query_time / nq * 1000 << "ms." << std::endl << std::endl;
+ 		std::cout << "AVG RECALL:        " << all_recall[id] << std::endl;
+ 		std::cout << "AVG RATIO:         " << all_overRatio[id] << std::endl;
+-		std::cout << "AVG COST:          " << all_cost / highData.size() / lowQueryData.size() << std::endl;
++		std::cout << "AVG COST:          " << all_cost / highData.size() / nq << std::endl;
+ 		std::cout << "AVG ROUNDS:        " << averageRangeCount << std::endl;
++		// Machine-readable output: one SETTING line, then one IDS line per query
++		// (query id, wall ms, #results, KNN ids sorted by distance; -1 = no result).
++		printf("SETTING %d c=%.6g beta=%.6g alpha1=%.6g t=%.6g R_min=%.6g m=%d k=%d nq=%d "
++			"avg_wall_ms=%.6f avg_cpu_ms=%.6f code_recall=%.6f code_ratio=%.6f cost_frac=%.6g rounds=%.4f\n",
++			settingId, Config::c_appro, Config::T / highData.size(), Config::alpha1, Config::t,
++			Config::search_Radius, Config::lowDim, Config::KNN, nq, wall_total_ms / nq,
++			query_time / nq * 1000, all_recall[id], all_overRatio[id],
++			all_cost / highData.size() / nq, averageRangeCount);
++		for (int i = 0; i < nq; ++i) {
++			printf("IDS %d %d %.6f %d", settingId, i, qtime_ms[i], qfound[i]);
++			for (int j = 0; j < Config::KNN; ++j) printf(" %d", queryResult[i][j].second);
++			printf("\n");
++		}
++		fflush(stdout);
+ 
+ 		time_t now = std::time(0);
+ 		time_t zero_point = 1635153971;//Let me set the time 2021.10.25. 17:27 as the zero point
+@@ -84,7 +112,7 @@ void pmLsh::improvedSearchWithKth(DataMetric& highData, DataMetric& highQueryDat
+ 		}
+ 
+ 		int knn[] = { 1,10,20,30,40,50,60,70,80,90,100 };
+-		for (int t = 0; t < 11; t++)
++		for (int t = 0; t < (int)all_recall.size(); t++)
+ 		{
+ 			
+ 			vector<DATATYPE> outData;
+@@ -94,12 +122,12 @@ void pmLsh::improvedSearchWithKth(DataMetric& highData, DataMetric& highQueryDat
+ 			outData.emplace_back(Config::lowDim);
+ 			outData.emplace_back(Config::M_NUM);
+ 			outData.emplace_back(Config::pivotNum);
+-			outData.emplace_back(lowQueryData.size());
++			outData.emplace_back(nq);
+ 			outData.emplace_back(Config::search_Radius);
+ 
+ 			outData.emplace_back(all_overRatio[t]);
+ 			outData.emplace_back(all_recall[t]);
+-			outData.emplace_back(query_time / lowQueryData.size() * 1000);
++			outData.emplace_back(wall_total_ms / nq);
+ 			outData.emplace_back(DATATYPE(all_cost) / highData.size() / highQueryData.size());
+ 			outData.emplace_back(date);
+ 			
+diff --git a/pmlsh/src/pmLsh.h b/pmlsh/src/pmLsh.h
+index 40a2482..fdf915e 100644
+--- a/pmlsh/src/pmLsh.h
++++ b/pmlsh/src/pmLsh.h
+@@ -15,7 +15,8 @@ public:
+ 
+ 	//void incrementalSearch(DataMetric& highData, DataMetric& highQueryData, DataMetric& lowQueryData, Real_Result& real_result);
+ 	//void incrementalSearchWithKth(DataMetric& highData, DataMetric& highQueryData, DataMetric& lowQueryData, Real_Result& real_result);
+-	void improvedSearchWithKth(DataMetric& highData, DataMetric& highQueryData, DataMetric& lowQueryData, Real_Result& real_result);
++	// The query projection (lowQuery = e2lsh(highQuery)) is now done inside the timed per-query region.
++	void improvedSearchWithKth(DataMetric& highData, DataMetric& highQueryData, E2LSH* e2lsh, Real_Result& real_result, int settingId);
+ 	void constructIndex(DataMetric& lowData);
+ 
+ private:

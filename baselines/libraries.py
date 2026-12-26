@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""The competitors that come as Python packages: RaBitQ, SymphonyQG, Faiss IVF-PQ, TurboQuant and Vamana.
+
+    python3 libraries.py build  <data set> <method> <index> [--lists 4096]
+    python3 libraries.py search <data set> <method> <index> <settings ...> --out answers.jsonl
+
+method        settings                              package
+rabitq        nprobe                                rabitqlib 0.10.1, raw vectors (RABITQ_EPS sets its error bound, see README.md)
+rabitq9       nprobe                                rabitqlib 0.10.1, 9 bits per coordinate
+symphonyqg    ef                                    rabitqlib 0.10.1
+faiss         nprobe:f  (50 f exact distances)      faiss-cpu 1.16.1, IVF-PQ with 4-bit fast scan
+turboquant2   nprobe:f                              faiss-cpu 1.16.1, 2 bits per coordinate
+turboquant4   nprobe:f                              faiss-cpu 1.16.1, 4 bits per coordinate
+vamana        width of the search window            scalable-vs 0.5.1, 32-bit floats
+
+The build uses all threads that the process may use. The search uses one thread and one query per call: one pass to warm up, then three timed ones,
+with one line per setting, pass and query in the format of the stlsh program. The time includes the call from Python, some tens of microseconds.
+RaBitQ and SymphonyQG follow the settings of the library's own benchmark: 4,096 lists, 10 rounds of k-means, degree 32, efConstruction 200.
+The small data sets have fewer lists, see README.md.
+
+TurboQuant (Zandieh et al.) gives every coordinate the same Lloyd-Max levels after a random rotation. Fast scan reads 4-bit symbols, so a symbol holds
+2 coordinates at 2 bits and 1 at 4 bits, and its codebook is every combination of their levels. The codes are of the rotated vectors, not of their
+difference to the centroid: that gave the same recall and took 3 to 4 times as long.
+"""
+import argparse
+import itertools
+import json
+import os
+import time
+from pathlib import Path
+
+import numpy as np
+
+K = 50
+
+
+def data(folder):
+    meta = json.loads((folder / "metadata.json").read_text())
+    d = meta["num_dimensions"]
+    return np.fromfile(folder / "base.bin", "<f4").reshape(-1, d), np.fromfile(folder / "queries.bin", "<f4").reshape(-1, d)
+
+
+def turboquant(base, bits, count):
+    import faiss
+    d = base.shape[1]
+    rotation = faiss.RandomRotationMatrix(d, d)
+    rotation.init(42)
+    A = faiss.vector_to_array(rotation.A).reshape(d, d)
+    move = faiss.LinearTransform(d, d, True)  # x -> A (x - mean)
+    faiss.copy_array_to_vector(A.ravel(), move.A)
+    faiss.copy_array_to_vector((-A @ base.mean(0)).astype(np.float32), move.b)
+    move.is_trained = True
+    rows = move.apply(base)
+    means = faiss.Kmeans(d, count, niter=10, seed=42)
+    means.train(rows)
+    coarse = faiss.IndexFlatL2(d)
+    coarse.add(means.centroids)
+    sigma = float(np.sqrt((rows[:200000].astype(np.float64) ** 2).mean()))
+    quantizer = faiss.ScalarQuantizer(d, getattr(faiss.ScalarQuantizer, f"QT_{bits}bit_tqmse"))
+    quantizer.train(rows[:1000])
+    levels = np.sort(faiss.vector_to_array(quantizer.trained)[:2 ** bits])
+    levels = levels * np.sqrt(d) if levels.max() < 0.5 else levels  # to unit variance
+    per = 4 // bits
+    if d % per:
+        raise SystemExit(f"{d} coordinates do not fill symbols of {per}")
+    book = np.array(list(itertools.product(levels * sigma, repeat=per)), np.float32)
+    lists = faiss.IndexIVFPQFastScan(coarse, d, count, d // per, 4, faiss.METRIC_L2)
+    lists.by_residual = False
+    faiss.copy_array_to_vector(np.tile(book[None], (d // per, 1, 1)).ravel(), lists.pq.centroids)
+    lists.is_trained = True
+    lists.add(rows)
+    return faiss.IndexPreTransform(move, lists)
+
+
+def build(base, method, path, threads, count):
+    """Returns the seconds without the writing of the index."""
+    d, start = base.shape[1], time.perf_counter()
+    if method in ("rabitq", "rabitq9"):
+        from rabitqlib import IvfIndex
+        index = IvfIndex(d, count, nbits=9 if method == "rabitq9" else 32, metric="l2", seed=42)
+        clustering = index.cp
+        clustering.niter = 10
+        index.cp = clustering
+        index.train(base, num_threads=threads)
+        index.add(base, num_threads=threads)
+        write = lambda: index.save(str(path))
+    elif method == "symphonyqg":
+        from rabitqlib import SymqgIndex
+        index = SymqgIndex(d, max_degree=32, metric="l2", nbits=32, ef_construction=200, init="pipnn")
+        index.add(base, num_threads=threads)
+        write = lambda: index.save(str(path))
+    elif method == "vamana":
+        import svs
+        index = svs.Vamana.build(svs.VamanaBuildParameters(alpha=1.2, graph_max_degree=64, window_size=200), base, svs.DistanceType.L2, num_threads=threads)
+
+        def write():
+            path.mkdir(parents=True, exist_ok=True)
+            index.save(*(str(path / part) for part in ("config", "graph", "data")))
+    else:
+        import faiss
+        faiss.omp_set_num_threads(threads)
+        if method == "faiss":
+            index = faiss.index_factory(d, f"IVF{count},PQ{d // 2}x4fs,RFlat")
+            index.train(base)
+            index.add(base)
+        else:
+            index = turboquant(base, int(method[-1]), count)
+        write = lambda: faiss.write_index(index, str(path))
+    seconds = time.perf_counter() - start
+    write()
+    return seconds
+
+
+def searcher(base, method, path):
+    """A function from a setting to a function from a query to ids."""
+    if method in ("rabitq", "rabitq9"):
+        from rabitqlib import IvfIndex
+        index = IvfIndex.load(str(path))
+        return lambda s: lambda q: index.search(q, k=K, nprobe=int(s), num_threads=1)[0]
+    if method == "symphonyqg":
+        from rabitqlib import SymqgIndex
+        index = SymqgIndex.load(str(path))
+        return lambda s: lambda q: index.search(q, k=K, ef_search=int(s), num_threads=1)[0]
+    if method == "vamana":
+        import svs
+        vectors = svs.VectorDataLoader(str(path / "data"), svs.DataType.float32, dims=base.shape[1])
+        index = svs.Vamana(str(path / "config"), svs.GraphLoader(str(path / "graph")), vectors, svs.DistanceType.L2, num_threads=1)
+
+        def window(s):
+            index.search_window_size = int(s)
+            return lambda q: index.search(q, K)[0]
+        return window
+    import faiss
+    faiss.omp_set_num_threads(1)
+    index = faiss.read_index(str(path))
+    if method == "faiss":
+        def probes(s):
+            nprobe, f = s.split(":")
+            faiss.ParameterSpace().set_index_parameter(index, "nprobe", int(nprobe))
+            index.k_factor = float(f)
+            return lambda q: index.search(q, K)[1]
+        return probes
+    flat = faiss.IndexFlatL2(base.shape[1])
+    flat.add(base)
+    refined = faiss.IndexRefine(index, flat)
+
+    def rerank(s):
+        nprobe, f = s.split(":")
+        inner = faiss.SearchParametersPreTransform(index_params=faiss.IVFPQSearchParameters(nprobe=int(nprobe)))
+        parameters = faiss.IndexRefineSearchParameters(k_factor=float(f), base_index_params=inner)
+        return lambda q: refined.search(q, K, params=parameters)[1]
+    rerank.keep = flat
+    return rerank
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("action", choices=("build", "search"))
+    parser.add_argument("dataset", type=Path)
+    parser.add_argument("method", choices=("rabitq", "rabitq9", "symphonyqg", "faiss", "turboquant2", "turboquant4", "vamana"))
+    parser.add_argument("index", type=Path)
+    parser.add_argument("settings", nargs="*")
+    parser.add_argument("--lists", type=int, default=4096, help="lists of an IVF index, for build")
+    parser.add_argument("--out", type=Path)
+    a = parser.parse_args()
+    base, queries = data(a.dataset)
+    if a.action == "build":
+        threads = len(os.sched_getaffinity(0))
+        print(json.dumps(dict(method=a.method, build_s=build(base, a.method, a.index, threads, a.lists), threads=threads)))
+        return
+    os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
+    prepare = searcher(base, a.method, a.index)
+    with a.out.open("w") as out:
+        for setting in a.settings:
+            search, total = prepare(setting), 0.
+            for step in range(-1, 3):  # -1 warms up
+                for q in range(len(queries)):
+                    x = queries[q:q + 1]
+                    start = time.perf_counter()
+                    ids = search(x)
+                    ms = 1e3 * (time.perf_counter() - start)
+                    if step >= 0:
+                        total += ms
+                        print(json.dumps({"setting": setting, "pass": step, "query": q, "ms": ms, "ids": np.asarray(ids).ravel()[:K].tolist()}), file=out)
+            print(f"{a.method} {setting}: {total / 3 / len(queries):.3f} ms per query", flush=True)
+
+
+if __name__ == "__main__":
+    main()
