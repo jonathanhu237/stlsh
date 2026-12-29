@@ -29,6 +29,9 @@ target_link_libraries(stlsh_tool PRIVATE stlsh)
 add_executable(make_tables tools/make_tables.cc)
 target_link_libraries(make_tables PRIVATE OpenMP::OpenMP_CXX ${MPFR_LIBRARY} ${GMP_LIBRARY})
 
+add_executable(example examples/example.cc)
+target_link_libraries(example PRIVATE stlsh)
+
 enable_testing()
 add_executable(test_search tests/test_search.cc)
 target_link_libraries(test_search PRIVATE stlsh)
