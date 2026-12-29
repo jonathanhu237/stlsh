@@ -9,6 +9,72 @@ strongest and counts for every point on how many of them the two lie on differen
 drops a point when a statistical test on this count says, at the level alpha, that the point is farther than the k-th distance found so far. For the
 points that are left, it computes exact distances.
 
+## Build
+
+You need Linux on an x86-64 processor with AVX2 and FMA, GCC 11 or newer, CMake 3.16, Eigen 3 and MPFR. On Ubuntu:
+
+```sh
+sudo apt-get install g++ cmake libeigen3-dev libmpfr-dev
+cmake -B build
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+## Try it
+
+```sh
+build/bin/make_tables tables     # once, takes a few minutes
+build/bin/example tables
+```
+
+The first program computes the thresholds of the test for alpha = 0.01, 0.005 and 0.001. They do not depend on the data. The second one is
+[examples/example.cc](examples/example.cc). It indexes 100,000 random points, runs 100 queries and prints the recall and the time per query.
+
+## Use the library
+
+```cpp
+#include "stlsh/stlsh.h"
+
+const stlsh::Index index(base, n, d);  // std::vector<float> with n * d values, point by point
+
+stlsh::SearchOptions options;
+options.k = 50;
+options.alpha_ppm = 10000;  // alpha = 0.01, in millionths
+options.tables = "tables";
+stlsh::Searcher searcher(index, options);  // one per thread
+
+for (const stlsh::Neighbor& hit : searcher.Search(query)) use(hit.id, hit.distance2);
+```
+
+To answer many queries at once, use a `BatchSearcher`. It reads the signs once for the whole batch, and every query still gets the same guarantee:
+
+```cpp
+stlsh::BatchSearcher batch(index, options, threads);
+const auto answers = batch.Search(queries, count);  // count queries, one after the other
+```
+
+In a CMake project, use `add_subdirectory(stlsh)` and link with `stlsh`. All options are in [include/stlsh/stlsh.h](include/stlsh/stlsh.h).
+
+For data in files, there is a command line. The format of a data set is described in [experiments](experiments/README.md).
+
+```sh
+build/bin/stlsh <data set> --tables tables --alpha 0.01,0.001 --out answers.jsonl
+python3 experiments/score.py <data set> answers.jsonl
+```
+
+## What is where
+
+| Folder | Content |
+|---|---|
+| `include/stlsh` | the interface of the library |
+| `src` | the library |
+| `tools` | the command line and the generator of the threshold tables |
+| `examples`, `tests` | an example, and tests that compare the search with a plain loop and check the share of missing neighbors |
+| `experiments` | scripts for the experiments of the paper |
+| `baselines` | build scripts, patches and drivers for the methods that we compare with |
+| `third_party` | hnswlib 0.8.0 |
+
 ## License
 
-STLSH is under the [MIT license](LICENSE).
+STLSH is under the [MIT license](LICENSE). `third_party/hnswlib-0.8.0` is a copy of [hnswlib](https://github.com/nmslib/hnswlib) under its own
+[license](third_party/hnswlib-0.8.0/LICENSE). The patches in `baselines/patches` change code of other authors, whose licenses apply to it.
