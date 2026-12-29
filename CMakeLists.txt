@@ -21,7 +21,11 @@ add_library(stlsh STATIC src/index.cc src/law.cc src/searcher.cc src/batch.cc)
 target_include_directories(stlsh PUBLIC include)
 target_link_libraries(stlsh PUBLIC OpenMP::OpenMP_CXX PRIVATE Eigen3::Eigen)
 
-# Programs: the generator of the threshold tables.
+# Programs: a command line for data sets and the generator of the threshold tables.
+add_executable(stlsh_tool tools/stlsh.cc)
+set_target_properties(stlsh_tool PROPERTIES OUTPUT_NAME stlsh)
+target_link_libraries(stlsh_tool PRIVATE stlsh)
+
 add_executable(make_tables tools/make_tables.cc)
 target_link_libraries(make_tables PRIVATE OpenMP::OpenMP_CXX ${MPFR_LIBRARY} ${GMP_LIBRARY})
 
