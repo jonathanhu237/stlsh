@@ -494,7 +494,7 @@ class Searcher {
 
 int main(int argc, char** argv) {
   if (argc < 4) Die("usage: pqr <data set> <index> <beta ...>");
-  const bench::Data data(argv);
+  const bench::Data data(argv, false);
   const std::string idx = argv[2], info = ReadText(idx + "/info.json");
   constexpr int k = 50;
   Index ix;
@@ -517,9 +517,12 @@ int main(int argc, char** argv) {
   for (size_t j = 0; j < prefixes.size(); ++j)
     ix.pref[prefixes[j]] = {&ix.Abase[j * static_cast<size_t>(ix.n)], &ix.Bbase[j * static_cast<size_t>(ix.n)]};
   if (!ix.pref.count(ix.D)) Die("no coefficients for the full code");
-  ix.raw.resize(data.x.size());  // the vectors in storage order
-  for (int64_t pos = 0; pos < ix.n; ++pos)
-    std::memcpy(&ix.raw[static_cast<size_t>(pos) * ix.d], data.point(static_cast<int>(ix.order[pos])), ix.d * sizeof(float));
+  std::vector<int64_t> place(ix.n);
+  for (int64_t pos = 0; pos < ix.n; ++pos) place[ix.order[pos]] = pos;
+  ix.raw.resize(static_cast<size_t>(ix.n) * ix.d);  // the vectors in storage order
+  std::ifstream base(data.folder + "/base.bin", std::ios::binary);
+  for (int i = 0; i < ix.n; ++i)
+    if (!base.read(reinterpret_cast<char*>(&ix.raw[static_cast<size_t>(place[i]) * ix.d]), ix.d * sizeof(float))) Die("base.bin");
 
   int setting = 0;
   for (int a = 3; a < argc; ++a)

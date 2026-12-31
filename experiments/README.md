@@ -38,7 +38,7 @@ After [building](../README.md#build), from the root of the repository:
 ```sh
 python3 experiments/stlsh.py build <data set> work/<name> main       # query time and recall
 python3 experiments/stlsh.py build <data set> work/<name> curve      # the six miss budgets of the figure of time against recall
-python3 experiments/stlsh.py build <data set> work/<name> ablation   # one part changed at a time, and the scan of the int8 copy without the test
+python3 experiments/stlsh.py build <data set> work/<name> ablation --seeds 401,402 --passes 2   # one part changed at a time, and the int8 scan, --passes 5 on the small sets
 python3 experiments/fixed_numbers.py <data set> work/<name>-fixed    # every fixed number halved and doubled, the last row of the ablation table
 python3 experiments/stlsh.py build <data set> work/<name> batch      # queries per second on batches of 1,000 queries, not in the paper
 python3 experiments/score.py <data set> work/<name>/*.jsonl          # --tails adds the slowest and the worst queries, --first 100 takes 100 queries
@@ -50,7 +50,7 @@ The bound behind the guarantee, over many draws of the directions (200 on the sm
 
 ```sh
 build/bin/make_tables work/tables --alpha 0.05
-build/bin/calibrate <data set> --tables work/tables --seeds 1-200
+build/bin/calibrate <data set> --tables work/tables --seeds 1-200    # 1-100 on the large data sets
 ```
 
 ## Competitors
@@ -64,4 +64,5 @@ python3 experiments/tune.py <texts> <evaluation queries> texts.jsonl evaluation.
 python3 experiments/triangle.py <data set> --clusters 4096
 ```
 
-The search memory in the paper is the largest resident memory of the search process, which `/usr/bin/time -v` prints for any of these programs.
+The search memory in the paper is the largest anonymous memory of the search process, which Linux shows as `RssAnon` in `/proc/<pid>/status`. It leaves out
+the files that a program only maps or that stay in the page cache.

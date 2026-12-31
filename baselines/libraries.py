@@ -36,10 +36,9 @@ import numpy as np
 RABITQ_BITS = {"rabitq": 32, "rabitq5": 5, "rabitq9": 9}  # 32: codes of 1 bit and the raw vectors
 
 
-def data(folder):
-    meta = json.loads((folder / "metadata.json").read_text())
-    d = meta["num_dimensions"]
-    return np.fromfile(folder / "base.bin", "<f4").reshape(-1, d), np.fromfile(folder / "queries.bin", "<f4").reshape(-1, d)
+def data(folder, read):
+    d = json.loads((folder / "metadata.json").read_text())["num_dimensions"]
+    return read(folder / "base.bin", "<f4").reshape(-1, d), np.fromfile(folder / "queries.bin", "<f4").reshape(-1, d)
 
 
 def turboquant(base, bits, count):
@@ -171,7 +170,7 @@ def main():
     parser.add_argument("--k", type=int, default=50, help="neighbors, for search")
     parser.add_argument("--out", type=Path)
     a = parser.parse_args()
-    base, queries = data(a.dataset)
+    base, queries = data(a.dataset, np.fromfile if a.action == "build" else lambda path, kind: np.memmap(path, kind, "r"))  # the indexes hold the vectors
     if a.action == "build":
         threads = len(os.sched_getaffinity(0))
         print(json.dumps(dict(method=a.method, build_s=build(base, a.method, a.index, threads, a.lists), threads=threads)))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The query times and recalls of STLSH.
 
-    python3 stlsh.py <build folder> <data set> <work folder> main|curve|ablation|batch [--seeds 401,402]
+    python3 stlsh.py <build folder> <data set> <work folder> main|curve|ablation|batch [--seeds 401,402,403,404] [--passes 3]
 
 main       STLSH at the targets 0.99, 0.995 and 0.999
 curve      the six miss budgets 0.05, 0.02, 0.01, 0.005, 0.003 and 0.001 of the figure of time against recall

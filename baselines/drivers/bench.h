@@ -1,6 +1,6 @@
 // What the drivers share: the data set, the timers and the output format.
 //   BUILD <seconds> <bytes>                    once
-//   RESULT <setting> <query> <ms> <ids ...>    per setting and query
+//   RESULT <setting> <query> <ms> <ids ...>    per setting, timed pass and query
 #pragma once
 #include <algorithm>
 #include <chrono>
@@ -36,6 +36,7 @@ void emit(int setting, int q, double ms, const Range& ids) {
 }
 // argv: <data set> <settings ...>. The data set is a folder with metadata.json, base.bin and queries.bin.
 struct Data {
+  std::string folder;
   int n, d, nq;
   std::vector<float> x, q;
   static int number(const std::string& text, const std::string& key) {
@@ -43,17 +44,18 @@ struct Data {
     if (at == std::string::npos) std::abort();
     return std::stoi(text.substr(text.find(':', at) + 1));
   }
-  explicit Data(char** argv) {
-    std::ifstream meta(std::string(argv[1]) + "/metadata.json");
+  // A search whose index holds the vectors passes points = false, so that they are in memory only once.
+  explicit Data(char** argv, bool points = true) : folder(argv[1]) {
+    std::ifstream meta(folder + "/metadata.json");
     std::string text((std::istreambuf_iterator<char>(meta)), std::istreambuf_iterator<char>());
     n = number(text, "num_points_in_base"), d = number(text, "num_dimensions"), nq = number(text, "num_queries");
-    x.resize(size_t(n) * d), q.resize(size_t(nq) * d);
-    auto load = [&](const char* file, std::vector<float>& v) {
-      std::ifstream f(std::string(argv[1]) + file, std::ios::binary);
+    auto load = [&](const char* file, std::vector<float>& v, int rows) {
+      v.resize(size_t(rows) * d);
+      std::ifstream f(folder + file, std::ios::binary);
       if (!f.read(reinterpret_cast<char*>(v.data()), v.size() * sizeof(float))) std::abort();
     };
-    load("/base.bin", x);
-    load("/queries.bin", q);
+    if (points) load("/base.bin", x, n);
+    load("/queries.bin", q, nq);
   }
   const float* point(int i) const { return x.data() + size_t(i) * d; }
   const float* query(int i) const { return q.data() + size_t(i) * d; }

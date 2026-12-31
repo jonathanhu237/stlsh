@@ -12,7 +12,7 @@
 int main(int argc, char** argv) {
   const bool build = argc == 6 && !std::strcmp(argv[1], "build");
   if (!build && (argc < 5 || std::strcmp(argv[1], "search"))) return std::fprintf(stderr, "see the top of hnsw.cc\n"), 2;
-  bench::Data data(argv + 1);
+  bench::Data data(argv + 1, build);
   hnswlib::L2Space space(data.d);
   if (build) {
     hnswlib::HierarchicalNSW<float> graph(&space, data.n, std::atoi(argv[4]), std::atoi(argv[5]), 100);

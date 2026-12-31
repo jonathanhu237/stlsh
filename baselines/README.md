@@ -6,13 +6,14 @@
 bash baselines/build.sh work/baselines scan hnsw falconnpp pmlsh detlsh dblsh puffinn lccs qalsh srs lshapg roargraph adsampling pqr
 ```
 
-The patches add timers, print the row numbers of the answers, fix portability problems and, where a line below says so, expose or limit a setting. They do
-not change how a method searches otherwise. The drivers print one line per setting and query, which `experiments/score.py` reads.
+The patches add timers, print the row numbers of the answers, fix portability problems and, where a line below says so, expose or limit a setting.
+They do not change how a method searches otherwise. The drivers print one line per setting, timed pass and query, which `experiments/score.py` reads.
 
 ## LSH methods
 
 All of them run on one thread. A run times each setting once, and so does the exact scan. On MNIST, Trevi and P53 we ran the best settings again,
-three times for each of two random seeds where the program has one.
+three times for each of two random seeds where the program has one. On GIST1M, the times of Falconn++ and the exact scan are the medians of three
+runs.
 
 | Method | Source and revision | Settings |
 |---|---|---|
