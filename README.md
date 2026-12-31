@@ -2,7 +2,8 @@
 
 STLSH finds the k nearest neighbors of a query under Euclidean distance, in memory and on the CPU. You choose a number alpha, and every true neighbor is
 missing from the answer with probability at most alpha, for every data set and every query that do not depend on the random seed. There is nothing to
-tune: with alpha = 0.01 the expected recall is at least 0.99.
+tune: with alpha = 0.01 the expected recall is at least 0.99. The proof assumes exact arithmetic and independent random numbers. The program works with
+floating-point numbers and adds a margin for rounding to every bound that drops a point.
 
 The index holds one bit per point and random direction, the side of the direction on which the point lies. A query picks the directions along which it is
 strongest and counts for every point on how many of them the two lie on different sides. Many differences are evidence that the point is far away. STLSH
@@ -11,10 +12,11 @@ points that are left, it computes exact distances.
 
 ## Build
 
-You need Linux on an x86-64 processor with AVX2 and FMA, GCC 11 or newer, CMake 3.16, Eigen 3 and MPFR. On Ubuntu:
+You need Linux on an x86-64 processor with AVX2 and FMA, GCC 11 or newer, CMake 3.20 or newer, Eigen 3 and MPFR. The scripts need Python 3 with NumPy.
+On Ubuntu:
 
 ```sh
-sudo apt-get install g++ cmake libeigen3-dev libmpfr-dev
+sudo apt-get install g++ cmake libeigen3-dev libmpfr-dev python3-numpy
 cmake -B build
 cmake --build build -j
 ctest --test-dir build --output-on-failure
@@ -53,13 +55,16 @@ stlsh::BatchSearcher batch(index, options, threads);
 const auto answers = batch.Search(queries, count);  // count queries, one after the other
 ```
 
-In a CMake project, use `add_subdirectory(stlsh)` and link with `stlsh`. All options are in [include/stlsh/stlsh.h](include/stlsh/stlsh.h).
+The coordinates must be finite, and nonzero distances to the mean of the data should lie between 1e-18 and 1e18. In a CMake project, use `add_subdirectory(stlsh)` and link with `stlsh`. All options are in [include/stlsh/stlsh.h](include/stlsh/stlsh.h).
 
-For data in files, there is a command line. The format of a data set is described in [experiments](experiments/README.md).
+For data in files, there is a command line. It builds the index in memory, answers all queries and writes the answers. The first command turns two NumPy
+arrays, one row per point or query, into a data set with the 100 nearest neighbors of every query, and the last one prints the time per query and the recall. The format of a
+data set is described in [experiments](experiments/README.md).
 
 ```sh
-build/bin/stlsh <data set> --tables tables --alpha 0.01,0.001 --out answers.jsonl
-python3 experiments/score.py <data set> answers.jsonl
+python3 experiments/make_dataset.py base.npy queries.npy data
+build/bin/stlsh data --tables tables --alpha 0.01,0.001 --out answers.jsonl
+python3 experiments/score.py data answers.jsonl
 ```
 
 ## What is where

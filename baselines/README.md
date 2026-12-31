@@ -6,6 +6,8 @@
 bash baselines/build.sh work/baselines scan hnsw falconnpp pmlsh detlsh dblsh puffinn lccs qalsh srs lshapg roargraph adsampling pqr
 ```
 
+Besides the packages of the [main README](../README.md#build), this needs `git`, `make`, `patch` and the headers of Boost (`libboost-dev`).
+
 The patches add timers, print the row numbers of the answers, fix portability problems and, where a line below says so, expose or limit a setting.
 They do not change how a method searches otherwise. The drivers print one line per setting, timed pass and query, which `experiments/score.py` reads.
 
@@ -29,7 +31,8 @@ runs.
 | R2LSH, VHP | sent to us by their authors | We may not pass on the code. Please ask the authors |
 
 `falconnpp` reads the numbers of projections and the smallest bucket from `BENCH_PROJECTIONS` and `BENCH_BUCKET`, `lccs` reads L and the width from `BENCH_L`
-and `BENCH_WIDTH`, `qalsh` reads c from `BENCH_C`, and `puffinn` its memory in GB from `BENCH_PUFFINN_GB`. The patched programs keep the authors' own command lines.
+and `BENCH_WIDTH`, `qalsh` reads c from `BENCH_C`, and `puffinn` its memory in GB from `BENCH_PUFFINN_GB`. The patched programs keep the authors' own command lines, but `dblsh` takes one or more values of beta after the radius, and
+`lshapg` takes the extra arguments described in its `main.cpp`. For `detlsh`, set `BENCH_CPUS` to the number of the CPU that it runs on.
 
 ## Other methods
 

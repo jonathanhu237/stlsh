@@ -183,7 +183,8 @@ Index::Index(std::vector<float> base, int n, int d, const IndexOptions& options)
   x.mean.assign(d, 0);
   for (int i = 0; i < n; ++i)
     for (int j = 0; j < d; ++j) x.mean[j] += x.base[size_t(i) * d + j];
-  for (double& v : x.mean) v /= n;
+  for (double& v : x.mean)
+    if (!std::isfinite(v /= n)) throw std::invalid_argument("a coordinate is not finite");
   x.direction.resize(size_t(x.directions) * d);
   std::mt19937_64 random(StreamSeed(options.seed, kDirections));
   std::normal_distribution<float> normal(0.f, 1.f);
@@ -209,7 +210,8 @@ int Index::directions() const { return data_->directions; }
 
 size_t Index::bytes() const {
   const Data& x = *data_;
-  return x.planes.size() * 8 + x.codes.size() + x.sample_codes.size() + size_t(x.n) * (4 + 4 + 3) + x.direction.size() * 4;
+  return x.planes.size() * 8 + x.codes.size() + x.sample_codes.size() + size_t(x.n) * (4 + 4 + 3) + x.direction.size() * 4 + x.mean.size() * 8 +
+         x.sample_length.size() * 4;
 }
 
 }  // namespace stlsh

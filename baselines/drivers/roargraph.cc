@@ -1,8 +1,8 @@
 // RoarGraph (VLDB 2024), github.com/matchyc/RoarGraph at commit 7c9ef95 with roargraph.patch: index construction from the exact neighbours of
 // training queries (roargraph_knn.py), and single queries on one thread. If all points have length 1, the program uses the inner product, which then
 // gives the order of the L2 distance. Otherwise it uses the L2 distance itself.
-//   roar build <base.bin> <d> <knn.bin> <index> <N_q> <M> <L> <threads>
-//   roar search <base.bin> <d> <queries.bin> <index> <k> <L,L,...> <out.jsonl> <ground_truth.bin> <stop>
+//   roargraph build <base.bin> <d> <knn.bin> <index> <N_q> <M> <L> <threads>
+//   roargraph search <base.bin> <d> <queries.bin> <index> <k> <L,L,...> <out.jsonl> <ground_truth.bin> <stop>
 //       one warm and three timed passes per L, until the recall reaches <stop>. The truth has 100 pairs (distance, id) per query.
 #include <chrono>
 #include <cstdio>
@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
         index.SaveProjectionGraph(argv[5]);
         return 0;
     }
-    if (mode != "search" || argc != 11) return std::cerr << "usage: see main.cc\n", 2;
+    if (mode != "search" || argc != 11) return std::cerr << "usage: see the top of roargraph.cc\n", 2;
     const unsigned d = std::stoul(argv[3]), k = std::stoul(argv[6]);
     const Buffer base = Load(argv[2], cells), queries = Load(argv[4], nq);
     nq /= d;

@@ -25,11 +25,11 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <sstream>
 #include <string>
 #include <vector>
 
 #include "../src/law.h"
+#include "dataset.h"
 
 namespace {
 
@@ -212,7 +212,7 @@ void WriteTables(const std::string& folder, const std::string& law, int t, const
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
   static_assert(std::numeric_limits<Wide>::digits >= 64, "needs the extended precision of x86");
   Require(argc >= 2, "usage: make_tables <folder> [--alpha 0.01,0.005,0.001] [law ...]");
   std::vector<int> levels{10000, 5000, 1000};
@@ -223,23 +223,28 @@ int main(int argc, char** argv) {
       continue;
     }
     Require(++i < argc, "--alpha needs values");
-    levels.clear();
-    std::istringstream in(argv[i]);
-    for (std::string v; std::getline(in, v, ',');) levels.push_back(int(std::lround(1e6 * std::stod(v))));
-    for (int v : levels) Require(v > 0 && v < 1000000, "alpha is not in (0, 1)");
+    levels = Levels(argv[i]);
   }
   std::error_code error;
   std::filesystem::create_directories(argv[1], error);
   Require(std::filesystem::is_directory(argv[1], error), "cannot make the folder of the tables");
   if (laws.empty())
     for (int t : {128, 192, 256, 384, 512, 768, 1024}) laws.push_back("count" + std::to_string(t));
-  Constants();
-#pragma omp parallel for schedule(dynamic)
-  for (int g = 0; g < kCosines; ++g) Integrate(g);
+  std::vector<std::pair<std::string, int>> tests;
   for (const std::string& law : laws) {
     const size_t at = law.find_first_of("0123456789");
     const std::string name = law.substr(0, at);
     Require(at != std::string::npos && (name == "count" || name == "hoeff" || name == "kl" || name == "ord"), "a law is count, hoeff, kl or ord with t");
-    WriteTables(argv[1], name, std::stoi(law.substr(at)), levels);
+    const std::string digits = law.substr(at);
+    const int t = digits.size() <= 4 && digits.find_first_not_of("0123456789") == std::string::npos ? std::stoi(digits) : 0;
+    Require(t >= 128 && t <= 1024 && t % 8 == 0, "t is not a multiple of 8 from 128 to 1024");
+    tests.emplace_back(name, t);
   }
+  Constants();
+#pragma omp parallel for schedule(dynamic)
+  for (int g = 0; g < kCosines; ++g) Integrate(g);
+  for (const auto& [name, t] : tests) WriteTables(argv[1], name, t, levels);
+} catch (const std::exception& e) {
+  std::fprintf(stderr, "make_tables: %s\n", e.what());
+  return 1;
 }

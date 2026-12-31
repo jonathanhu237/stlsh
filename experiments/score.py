@@ -51,18 +51,26 @@ def scored(dataset, path, k, first=None):
     """{setting: (ms, recall)} with one entry per query in both arrays."""
     n, d, nq = read_meta(dataset)
     base = np.memmap(dataset / "base.bin", "<f4", mode="r", shape=(n, d))
-    queries, truth = read_queries(dataset).astype(np.float64), read_truth(dataset)["id"][:, :k]
+    queries, truth = read_queries(dataset).astype(np.float64), read_truth(dataset)["id"]
+    if not 1 <= k <= truth.shape[1]:
+        raise SystemExit(f"{dataset} has {truth.shape[1]} true neighbors per query, not {k}")
+    truth, expected = truth[:, :k], min(nq, first or nq)
     distance = lambda q, ids: ((base[ids].astype(np.float64) - queries[q]) ** 2).sum(1)
     limit, times, recall = {}, defaultdict(lambda: defaultdict(list)), defaultdict(dict)
     for setting, q, ms, ids in rows(path):
-        if first and q >= first:
+        if not 0 <= q < nq:
+            raise SystemExit(f"{path}: the data set has no query {q}")
+        if q >= expected:
             continue
         times[setting][q].append(ms)
         if q not in recall[setting]:
             if q not in limit:
                 limit[q] = distance(q, truth[q]).max()
-            ids = [i for i in dict.fromkeys(ids) if 0 <= i < n]
+            ids = [i for i in dict.fromkeys(ids[:k]) if 0 <= i < n]
             recall[setting][q] = min(int((distance(q, ids) <= limit[q]).sum()), k) / k if ids else 0.
+    for setting, per in times.items():
+        if len(per) != expected or len({len(ms) for ms in per.values()}) != 1:
+            raise SystemExit(f"{path}: answers of setting {setting} are missing")
     return {s: (np.array([np.median(per[q]) for q in sorted(per)]), np.array([recall[s][q] for q in sorted(per)])) for s, per in times.items()}
 
 
@@ -79,7 +87,7 @@ def main():
     for path in a.answers:
         table = [(ms.mean(), recall.mean(), setting, ms, recall) for setting, (ms, recall) in scored(a.dataset, path, a.k, a.first).items()]
         if a.target:
-            table = sorted((row for row in table if row[1] >= a.target), key=lambda row: row[0])[:1]
+            table = sorted((row for row in table if row[1] >= a.target - 1e-9), key=lambda row: row[0])[:1]
         for mean, average, setting, ms, recall in table:
             line = f"{path.name:32s} {setting:>16s} {mean:9.3f} {average:8.4f}"
             if a.tails:

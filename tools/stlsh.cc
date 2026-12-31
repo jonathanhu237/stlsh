@@ -43,9 +43,11 @@ int Run(int argc, char** argv) {
     if (name.rfind("--", 0) || !o.count(name.substr(2))) throw std::runtime_error("unknown option " + name);
     o[name.substr(2)] = argv[i + 1];
   }
+  const std::vector<int> levels = Levels(o["alpha"]);
   Dataset data = ReadDataset(argv[1]);
-  const int nq = std::stoi(o["queries"]) > 0 ? std::min(std::stoi(o["queries"]), data.queries) : data.queries;
+  const int asked = std::stoi(o["queries"]), nq = asked > 0 ? std::min(asked, data.queries) : data.queries;
   const int passes = std::stoi(o["passes"]), threads = std::stoi(o["threads"]), batch = std::stoi(o["batch"]);
+  if (asked < 0 || passes < 0 || threads < 1 || batch < 0) throw std::runtime_error("--queries, --passes and --batch must be at least 0 and --threads at least 1");
 
   auto start = Clock::now();
   stlsh::IndexOptions build;
@@ -70,8 +72,8 @@ int Run(int argc, char** argv) {
   FILE* out = o["out"].empty() ? nullptr : std::fopen(o["out"].c_str(), "w");
   if (!o["out"].empty() && !out) throw std::runtime_error("cannot write " + o["out"]);
 
-  for (const std::string& level : Split(o["alpha"], ',')) {
-    search.alpha_ppm = int(std::lround(1e6 * std::stod(level)));
+  for (const int level : levels) {
+    search.alpha_ppm = level;
     std::vector<stlsh::Searcher> searcher;
     std::unique_ptr<stlsh::BatchSearcher> shared;
     if (batch > 0) shared = std::make_unique<stlsh::BatchSearcher>(index, search, threads);
@@ -102,14 +104,14 @@ int Run(int argc, char** argv) {
         sum += ms[q];
         if (!out) continue;
         std::fprintf(out,
-                     "{\"alpha\": %s, \"pass\": %d, \"query\": %d, \"ms\": %.6f, \"m\": %d, \"t\": %d, \"passed\": %ld, \"distances\": %ld, \"ids\": [",
-                     level.c_str(), pass, q, ms[q], statistics[q].m, statistics[q].t, statistics[q].passed, statistics[q].distances);
+                     "{\"alpha\": 0.%06d, \"pass\": %d, \"query\": %d, \"ms\": %.6f, \"m\": %d, \"t\": %d, \"passed\": %ld, \"distances\": %ld, \"ids\": [",
+                     level, pass, q, ms[q], statistics[q].m, statistics[q].t, statistics[q].passed, statistics[q].distances);
         for (size_t i = 0; i < answer[q].size(); ++i) std::fprintf(out, "%s%u", i ? ", " : "", answer[q][i].id);
         std::fprintf(out, "]}\n");
       }
     }
     if (passes > 0)
-      std::printf("alpha %s: %.3f ms per query, %.0f queries per second with %d thread(s)\n", level.c_str(), sum / passes / nq, passes * nq / wall, threads);
+      std::printf("alpha 0.%06d: %.3f ms per query, %.0f queries per second with %d thread(s)\n", level, sum / passes / nq, double(passes) * nq / wall, threads);
   }
   if (out && std::fclose(out)) throw std::runtime_error("cannot write " + o["out"]);
   return 0;

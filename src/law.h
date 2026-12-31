@@ -35,7 +35,7 @@ class ThresholdTable {
 float GridCosine(int i);
 
 // The count C of the t strongest of m signs as a normal variable of variance 1: Score(cosine) = 2 sqrt(t) arcsin sqrt(p(cosine)), p the
-// probability of a mismatch, on 2,049 cosines from -1 to 1 and in steps of 1/64.
+// probability of a mismatch, on 2,049 cosines from -1 to 1 in steps of 1/1024. The values are 64 times the scores.
 std::vector<float> MismatchScores(int m, int t);
 
 }  // namespace stlsh

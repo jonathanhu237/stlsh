@@ -3,7 +3,7 @@
 //   calibrate <data set> --tables <folder> [--alpha 0.05,0.01,0.005,0.001] [--k 50] [--ranks 100] [--queries 100] [--seeds 1-200]
 //
 // Every seed draws new directions and new random numbers. The bound of each of the first <ranks> true neighbors exceeds its distance with probability
-// at most alpha, and a search for k neighbors misses one of them only in this case. The program prints for every level
+// at most alpha, and a search for k neighbors misses one of the first k only in this case. The program prints for every level
 //   the share of (query, neighbor, seed) with this event over alpha, and its standard error over the seeds,
 //   the number of queries whose own share over alpha is more than two standard errors above 1,
 //   the misses of the searches, and the misses without this event, which must be 0.
@@ -14,7 +14,6 @@
 #include <iostream>
 #include <map>
 #include <memory>
-#include <sstream>
 
 #include "dataset.h"
 #include "query_state.h"
@@ -27,6 +26,7 @@ std::vector<stlsh::Neighbor> Truth(const Dataset& data, const std::vector<uint32
   std::vector<stlsh::Neighbor> all;
   for (int i = 0; i < per_query; ++i) {
     const uint32_t id = pairs[(size_t(q) * per_query + i) * 2 + 1];
+    if (id >= uint32_t(data.n)) throw std::runtime_error("ground_truth.bin names a row outside the data");
     all.push_back({stlsh::Distance2(&data.base[size_t(id) * data.d], query.data(), data.d, stlsh::kInfinity), id});
   }
   std::sort(all.begin(), all.end());
@@ -56,20 +56,20 @@ int Run(int argc, char** argv) {
     o[name.substr(2)] = argv[i + 1];
   }
   const std::string folder = argv[1];
+  const std::vector<int> levels = Levels(o["alpha"]);
   const Dataset data = ReadDataset(folder);
   const int nq = std::min(std::stoi(o["queries"]), data.queries), ranks = std::stoi(o["ranks"]), k = std::stoi(o["k"]);
+  if (nq < 1 || k < 1) throw std::runtime_error("--queries and --k must be at least 1");
   std::ifstream truth_file(folder + "/ground_truth.bin", std::ios::binary | std::ios::ate);
-  const int per_query = int(long(truth_file.tellg()) / 8 / data.queries);
-  if (!truth_file || per_query < std::max(ranks, k) || ranks < k) throw std::runtime_error("ground_truth.bin needs at least <ranks> neighbors per query, and ranks >= k");
+  const long bytes = truth_file ? long(truth_file.tellg()) : 0, row = 8L * data.queries;
+  const int per_query = int(bytes / row);
+  if (bytes % row || per_query < std::max(ranks, k) || ranks < k) throw std::runtime_error("ground_truth.bin needs at least <ranks> neighbors per query, and ranks >= k");
   std::vector<uint32_t> pairs(size_t(data.queries) * per_query * 2);
   truth_file.seekg(0);
   truth_file.read(reinterpret_cast<char*>(pairs.data()), std::streamsize(pairs.size() * 4));
   std::vector<std::vector<stlsh::Neighbor>> truth(nq);
   for (int q = 0; q < nq; ++q) truth[q] = Truth(data, pairs, per_query, q, ranks);
 
-  std::vector<std::string> levels;
-  std::istringstream list(o["alpha"]);
-  for (std::string level; std::getline(list, level, ',');) levels.push_back(level);
   const size_t dash = o["seeds"].find('-');
   const int first = std::stoi(o["seeds"]), last = dash == std::string::npos ? first : std::stoi(o["seeds"].substr(dash + 1)), draws = last - first + 1;
   if (draws < 1) throw std::runtime_error("no seeds");
@@ -86,7 +86,7 @@ int Run(int argc, char** argv) {
     for (int p = 0; p < x.n; ++p) position[x.id[p]] = uint32_t(p);
     for (size_t l = 0; l < levels.size(); ++l) {
       stlsh::SearchOptions search;
-      search.k = k, search.tables = o["tables"], search.alpha_ppm = int(std::lround(1e6 * std::stod(levels[l])));
+      search.k = k, search.tables = o["tables"], search.alpha_ppm = levels[l];
       const stlsh::Setup setup(index, search, 1024);
       long missed = 0, alone = 0;
 #pragma omp parallel reduction(+ : missed, alone)
@@ -117,7 +117,7 @@ int Run(int argc, char** argv) {
   }
 
   for (size_t l = 0; l < levels.size(); ++l) {
-    const double alpha = std::stod(levels[l]);
+    const double alpha = levels[l] / 1e6;
     std::vector<long> all(draws);
     int above = 0;
     for (int q = 0; q < nq; ++q) {
@@ -126,8 +126,8 @@ int Run(int argc, char** argv) {
       above += own.value > 1 + 2 * own.error;
     }
     const Mean rate = Average(all, double(nq) * ranks * alpha);
-    std::printf("alpha %s: share over alpha %.3f +- %.3f with %d seeds, queries above 1 by two standard errors: %d of %d, misses %ld of %ld, without the event %ld\n",
-                levels[l].c_str(), rate.value, rate.error, draws, above, nq, misses[l], long(nq) * k * draws, unexplained[l]);
+    std::printf("alpha 0.%06d: share over alpha %.3f +- %.3f with %d seeds, queries above 1 by two standard errors: %d of %d, misses %ld of %ld, without the event %ld\n",
+                levels[l], rate.value, rate.error, draws, above, nq, misses[l], long(nq) * k * draws, unexplained[l]);
   }
   return 0;
 }

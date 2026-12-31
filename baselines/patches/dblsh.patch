@@ -23,7 +23,8 @@
  	else if (argc > 2) {
 -		if ((argc < 6 || argc > 8)) {
 +		if ((argc < 9)) {
- 			std::cerr << "Usage: ./dblsh datasetName approx_ratio k L K beta R_min(optinal)\n\n";
+-			std::cerr << "Usage: ./dblsh datasetName approx_ratio k L K beta R_min(optinal)\n\n";
++			std::cerr << "Usage: ./dblsh datasetName approx_ratio k L K unused R_min beta [beta ...]\n\n";
  			exit(-1);
 @@ -57,5 +58,5 @@
  		K = std::atoi(argv[5]);

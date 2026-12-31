@@ -49,8 +49,8 @@ BATCH = {f"{name}-{threads}": ("--threads", threads, *more) for threads in (11, 
 
 
 def run(*command):
-    # Pages of 2 MB for large allocations, as for every method in the paper.
-    env = {"GLIBC_TUNABLES": "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=33554432", "OPENBLAS_NUM_THREADS": "1", **os.environ}
+    # Pages of 2 MB for large allocations.
+    env = {**os.environ, "GLIBC_TUNABLES": "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=33554432", "OPENBLAS_NUM_THREADS": "1"}
     print(" ".join(map(str, command)), flush=True)
     subprocess.run(list(map(str, command)), env=env, check=True)
 

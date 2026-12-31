@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The last row of the ablation table: every fixed number of STLSH halved and doubled, one at a time.
+"""The last row of the ablation table: the fixed numbers of STLSH halved and doubled, one at a time.
 
     python3 fixed_numbers.py <data set> <work folder> [--seeds 401] [--passes 3]
 

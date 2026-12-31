@@ -6,6 +6,8 @@
 //
 // Guarantee: for every data set and query that do not depend on the seed, each of the k nearest points is missing from the answer with
 // probability at most alpha, over the random directions and the random numbers of the test. The choice of (m, t) uses neither, so it affects the time only.
+// The proof assumes exact arithmetic and independent random numbers. The code uses floating-point numbers and adds a margin for rounding to every bound that
+// drops a point. The coordinates must be finite, and nonzero distances to the mean of the data should lie between 1e-18 and 1e18.
 #pragma once
 #include <cstddef>
 #include <cstdint>

@@ -1,7 +1,8 @@
 // SVS maps its memory itself, so malloc's setting for 2 MB pages does not reach it. Loaded with LD_PRELOAD, this asks for 2 MB pages for
 // every private anonymous mapping of 2 MB or more, as malloc does for the other methods. SVS maps with MAP_POPULATE, which fills the
 // mapping with 4 KB pages before anyone can ask, so the mapping is made without it and filled after the request.
-// gcc -O2 -shared -fPIC thp.c -o thp.so -ldl
+//   gcc -O2 -shared -fPIC baselines/drivers/svs_huge_pages.c -o svs_huge_pages.so -ldl
+//   LD_PRELOAD=$PWD/svs_huge_pages.so python3 baselines/libraries.py ...
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <sys/mman.h>

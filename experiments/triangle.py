@@ -32,7 +32,7 @@ def main():
     square, label = means.index.search(base, 1)
     radius, size = np.zeros(a.clusters), np.bincount(label[:, 0], minlength=a.clusters)
     np.maximum.at(radius, label[:, 0], np.sqrt(np.maximum(square[:, 0], 0)))
-    kth = read_truth(a.dataset)["distance"][:len(queries), a.k - 1]
+    kth = np.sqrt(((base[read_truth(a.dataset)["id"][:len(queries), a.k - 1]].astype(np.float64) - queries) ** 2).sum(1))
     skipped = []
     for q, limit in zip(queries.astype(np.float64), kth):
         away = np.sqrt(((means.centroids - q) ** 2).sum(1)) - radius > limit
