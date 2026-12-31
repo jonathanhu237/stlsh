@@ -11,7 +11,8 @@
 // so the number of mismatches is binomial with t trials. The program computes an upper bound on p for every cell of s and every cosine of the grid,
 // with outward rounding (MPFR), and then the thresholds of the randomized test: a count C with a uniform u in 0..15 is rejected if
 //   P(X > C) (1 - (u + 1) / 16) + P(X >= C) (u + 1) / 16 < alpha,  X binomial with that p.
-// Entry (cell of s, C, u) of <folder>/<law>-<alpha in millionths>.bin (uint16) is the first cosine of the grid that is not rejected.
+// Entry (cell of s, C, u) of <folder>/<law>-<alpha in millionths>.bin (uint16) is the first cosine of the grid that rejects the count, or 1 if none
+// does. No smaller cosine of the grid rejects it, so the entry bounds the cosines that the test keeps.
 #include <mpfr.h>
 #include <omp.h>
 

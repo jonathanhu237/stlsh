@@ -1,4 +1,5 @@
-// Seeds. Every random source has a stream of its own, so the directions and the random numbers of the test are independent.
+// Seeds. The directions and the random numbers of the test come from separate pseudorandom streams of one seed. The guarantee treats them as
+// independent random numbers.
 #pragma once
 #include <cstdint>
 
