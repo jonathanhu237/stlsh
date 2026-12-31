@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The competitors that come as Python packages: RaBitQ, SymphonyQG, Faiss IVF-PQ, TurboQuant and Vamana.
 
-    python3 libraries.py build  <data set> <method> <index> [--lists 4096]
-    python3 libraries.py search <data set> <method> <index> <settings ...> --out answers.jsonl [--k 50]
+    python3 libraries.py build  <data set> <method> <index> [--lists 4096] [--rotation hadamard]
+    python3 libraries.py search <data set> <method> <index> <settings ...> --out answers.jsonl [--k 50] [--one-table]
 
 method        settings                              package
 rabitq        nprobe                                rabitqlib 0.10.1, raw vectors (RABITQ_EPS sets its error bound, see README.md)
@@ -16,13 +16,17 @@ vamana        width of the search window            scalable-vs 0.5.1, 32-bit fl
 vamana16      width of the search window            the same graph, and the vectors as 16-bit floats
 
 The build uses all threads that the process may use. The search uses one thread and one query per call: one pass to warm up, then three timed ones,
-with one line per setting, pass and query in the format of the stlsh program. The time includes the call from Python, some tens of microseconds.
+with one line per setting, pass and query in the format of the stlsh program. The time includes the call from Python, 4 to 12 microseconds.
 RaBitQ and SymphonyQG follow the settings of the library's own benchmark: 4,096 lists, 10 rounds of k-means, degree 32, efConstruction 200.
 The small data sets have fewer lists, see README.md.
 
 TurboQuant (Zandieh et al.) gives every coordinate the same Lloyd-Max levels after a random rotation. Fast scan reads 4-bit symbols, so a symbol holds
 2 coordinates at 2 bits and 1 at 4 bits, and its codebook is every combination of their levels. The codes are of the rotated vectors, not of their
-difference to the centroid: that gave the same recall and took 3 to 4 times as long.
+difference to the centroid: that gave the same recall and took 3 to 4 times as long. The rotation is a product of Hadamard transforms and random signs,
+which takes O(d log d) time per query, or a dense matrix (--rotation dense), which takes O(d^2).
+
+--one-table makes Faiss keep one lookup table for all lists of a query (its implementation 11) instead of one table per list. It applies to IVF-PQ and
+TurboQuant.
 """
 import argparse
 import itertools
@@ -41,17 +45,33 @@ def data(folder, read):
     return read(folder / "base.bin", "<f4").reshape(-1, d), np.fromfile(folder / "queries.bin", "<f4").reshape(-1, d)
 
 
-def turboquant(base, bits, count):
+def centered_rotation(base, kind):
+    """The Faiss transforms that map x to R (x - mean) for a random rotation R."""
     import faiss
-    d = base.shape[1]
-    rotation = faiss.RandomRotationMatrix(d, d)
-    rotation.init(42)
-    A = faiss.vector_to_array(rotation.A).reshape(d, d)
-    move = faiss.LinearTransform(d, d, True)  # x -> A (x - mean)
-    faiss.copy_array_to_vector(A.ravel(), move.A)
-    faiss.copy_array_to_vector((-A @ base.mean(0)).astype(np.float32), move.b)
-    move.is_trained = True
-    rows = move.apply(base)
+    d, mean = base.shape[1], base.mean(0, dtype=np.float64).astype(np.float32)
+    if kind == "dense":
+        rotation = faiss.RandomRotationMatrix(d, d)
+        rotation.init(42)
+        A = faiss.vector_to_array(rotation.A).reshape(d, d)
+        move = faiss.LinearTransform(d, d, True)
+        faiss.copy_array_to_vector(A.ravel(), move.A)
+        faiss.copy_array_to_vector((-A @ mean).astype(np.float32), move.b)
+        move.is_trained = True
+        return [move]
+    center = faiss.CenteringTransform(d)
+    faiss.copy_array_to_vector(mean, center.mean)
+    center.is_trained = True
+    rotation = faiss.HadamardRotation(d, 42, False)  # pads the vectors with zeros
+    rotation.train(base[:1000])
+    return [center, rotation]
+
+
+def turboquant(base, bits, count, kind):
+    import faiss
+    transforms, rows = centered_rotation(base, kind), base
+    for transform in transforms:
+        rows = transform.apply(rows)
+    d = rows.shape[1]
     means = faiss.Kmeans(d, count, niter=10, seed=42)
     means.train(rows)
     coarse = faiss.IndexFlatL2(d)
@@ -70,10 +90,13 @@ def turboquant(base, bits, count):
     faiss.copy_array_to_vector(np.tile(book[None], (d // per, 1, 1)).ravel(), lists.pq.centroids)
     lists.is_trained = True
     lists.add(rows)
-    return faiss.IndexPreTransform(move, lists)
+    index = faiss.IndexPreTransform(lists)
+    for transform in reversed(transforms):
+        index.prepend_transform(transform)
+    return index
 
 
-def build(base, method, path, threads, count):
+def build(base, method, path, threads, count, rotation):
     """Returns the seconds without the writing of the index."""
     d, start = base.shape[1], time.perf_counter()
     if method in RABITQ_BITS:
@@ -109,14 +132,14 @@ def build(base, method, path, threads, count):
             index.train(base)
             index.add(base)
         else:
-            index = turboquant(base, int(method[-1]), count)
+            index = turboquant(base, int(method[-1]), count, rotation)
         write = lambda: faiss.write_index(index, str(path))
     seconds = time.perf_counter() - start
     write()
     return seconds
 
 
-def searcher(base, method, path, k):
+def searcher(base, method, path, k, one_table):
     """A function from a setting to a function from a query to ids."""
     if method in RABITQ_BITS:
         from rabitqlib import IvfIndex
@@ -139,6 +162,8 @@ def searcher(base, method, path, k):
     import faiss
     faiss.omp_set_num_threads(1)
     index = faiss.read_index(str(path))
+    if one_table:
+        faiss.downcast_index(index.base_index if method == "faiss" else index.index).implem = 11
     if method == "faiss":
         def probes(s):
             nprobe, f = s.split(":")
@@ -146,16 +171,14 @@ def searcher(base, method, path, k):
             index.k_factor = float(f)
             return lambda q: index.search(q, k)[1]
         return probes
-    flat = faiss.IndexFlatL2(base.shape[1])
-    flat.add(base)
-    refined = faiss.IndexRefine(index, flat)
+    refined = faiss.IndexRefineFlat(index, faiss.swig_ptr(np.ascontiguousarray(base)))  # copies the vectors
 
     def rerank(s):
         nprobe, f = s.split(":")
         inner = faiss.SearchParametersPreTransform(index_params=faiss.IVFPQSearchParameters(nprobe=int(nprobe)))
         parameters = faiss.IndexRefineSearchParameters(k_factor=float(f), base_index_params=inner)
         return lambda q: refined.search(q, k, params=parameters)[1]
-    rerank.keep = flat
+    rerank.keep = index
     return rerank
 
 
@@ -167,19 +190,21 @@ def main():
     parser.add_argument("index", type=Path)
     parser.add_argument("settings", nargs="*")
     parser.add_argument("--lists", type=int, default=4096, help="lists of an IVF index, for build")
+    parser.add_argument("--rotation", choices=("hadamard", "dense"), default="hadamard", help="rotation of TurboQuant, for build")
+    parser.add_argument("--one-table", action="store_true", help="one lookup table per query in Faiss, for search")
     parser.add_argument("--k", type=int, default=50, help="neighbors, for search")
     parser.add_argument("--out", type=Path)
     a = parser.parse_args()
     base, queries = data(a.dataset, np.fromfile if a.action == "build" else lambda path, kind: np.memmap(path, kind, "r"))  # the indexes hold the vectors
     if a.action == "build":
         threads = len(os.sched_getaffinity(0))
-        print(json.dumps(dict(method=a.method, build_s=build(base, a.method, a.index, threads, a.lists), threads=threads)))
+        print(json.dumps(dict(method=a.method, build_s=build(base, a.method, a.index, threads, a.lists, a.rotation), threads=threads)))
         return
     os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
-    prepare = searcher(base, a.method, a.index, a.k)
+    prepare = searcher(base, a.method, a.index, a.k, a.one_table)
     with a.out.open("w") as out:
         for setting in a.settings:
-            search, total = prepare(setting), 0.
+            search, times = prepare(setting), np.empty((3, len(queries)))
             for step in range(-1, 3):  # -1 warms up
                 for q in range(len(queries)):
                     x = queries[q:q + 1]
@@ -187,9 +212,9 @@ def main():
                     ids = search(x)
                     ms = 1e3 * (time.perf_counter() - start)
                     if step >= 0:
-                        total += ms
+                        times[step, q] = ms
                         print(json.dumps({"setting": setting, "pass": step, "query": q, "ms": ms, "ids": np.asarray(ids).ravel()[:a.k].tolist()}), file=out)
-            print(f"{a.method} {setting}: {total / 3 / len(queries):.3f} ms per query", flush=True)
+            print(f"{a.method} {setting}: {np.median(times, axis=0).mean():.3f} ms per query", flush=True)
 
 
 if __name__ == "__main__":

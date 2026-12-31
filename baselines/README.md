@@ -41,10 +41,10 @@ and `BENCH_WIDTH`, `qalsh` reads c from `BENCH_C`, and `puffinn` its memory in G
 | Exact scan | [scan.cc](drivers/scan.cc) | none |
 | PQR-Search | the faster of two: [pqr.cc](drivers/pqr.cc) with [pqr_build.py](pqr_build.py), our version for AVX2 of arXiv 2611.07579, and the authors' code [suanlab/pqr-search](https://github.com/suanlab/pqr-search) `59ea9a9` | beta = 1 - target, first stage of 128, 256 or all bits, 0 or 1 partition searched exactly |
 | HNSW | hnswlib 0.8.0 in `third_party`, [hnsw.cc](drivers/hnsw.cc) | M = 32 and 64, efConstruction 500, ef from 50 to 20,480 |
-| RaBitQ | rabitqlib 0.10.1, [libraries.py](libraries.py) | 4,096 lists, 1, 5 or 9 bits, 16 to 4,096 lists visited, error bound 1.9 to 3.25 |
+| RaBitQ | rabitqlib 0.10.1, [libraries.py](libraries.py) | 4,096 lists, also 2,048 and 1,024, 1, 5 or 9 bits, 16 to 4,096 lists visited, error bound 1.3 to 3.25 |
 | SymphonyQG | rabitqlib 0.10.1, `libraries.py` | degree 32, efConstruction 200, ef from 50 to 20,480 |
-| IVF-PQ | faiss-cpu 1.16.1, `libraries.py` | 4,096 lists, 2 bits per dimension, 16 to 4,096 lists visited, exact distances for 250 to 50,000 points |
-| TurboQuant | faiss-cpu 1.16.1, `libraries.py` | 4,096 lists, 2 or 4 bits per dimension, otherwise as IVF-PQ |
+| IVF-PQ | faiss-cpu 1.16.1, `libraries.py` | 4,096 lists, 2 bits per dimension, 16 to 4,096 lists visited, exact distances for 50 to 50,000 points, with and without `--one-table` |
+| TurboQuant | faiss-cpu 1.16.1, `libraries.py` | 4,096 lists, 2 or 4 bits per dimension, both rotations (`--rotation`), otherwise as IVF-PQ |
 | Vamana | scalable-vs 0.5.1, `libraries.py` | degree 64, window 200 for the construction, alpha = 1.2, search window up to 20,480, 32-bit or 16-bit floats |
 | IVF++, HNSW++ | [gaoj0017/ADSampling](https://github.com/gaoj0017/ADSampling) `0d05ba4`, [adsampling_prep.py](adsampling_prep.py) for the input, [adsampling_ivf.cc](drivers/adsampling_ivf.cc), [adsampling_hnsw.cc](drivers/adsampling_hnsw.cc) | 4,096 lists, M = 32 with efConstruction 500, error bound 2.1, 3 or 4 |
 | RoarGraph | [matchyc/RoarGraph](https://github.com/matchyc/RoarGraph) `7c9ef95`, [roargraph.cc](drivers/roargraph.cc) | the authors' parameters. The training queries are text queries, or the points themselves on the data sets without OOD queries, and [roargraph_knn.py](roargraph_knn.py) finds their neighbors. The patch adds a distance function for AVX2 |
@@ -56,7 +56,8 @@ RaBitQ has a constant 1.9 in its error bound. [rabitq.patch](patches/rabitq.patc
 the patched library does the same as the original.
 
 The number of lists in the table is that of the five large data sets. For the small ones it is the power of two next to 4 sqrt(n): 1,024 for MNIST and Trevi and 512
-for P53 (`--lists`), because 4,096 lists would hold 8 to 25 points each.
+for P53 (`--lists`), because 4,096 lists would hold 8 to 25 points each. RaBitQ also gets half as many
+lists there.
 
 SVS, the library of Vamana, maps its memory itself, so the setting for pages of 2 MB in [experiments](../experiments/README.md#protocol) does not reach it. Load
 [svs_huge_pages.c](drivers/svs_huge_pages.c) before it, as described at the top of that file.
