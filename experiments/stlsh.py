@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The query times and recalls of STLSH.
 
-    python3 stlsh.py <build folder> <data set> <work folder> main|ablation|batch [--seeds 401,402]
+    python3 stlsh.py <build folder> <data set> <work folder> main|curve|ablation|batch [--seeds 401,402]
 
 main       STLSH at the targets 0.99, 0.995 and 0.999
+curve      the six miss budgets 0.05, 0.02, 0.01, 0.005, 0.003 and 0.001 of the figure of time against recall
 ablation   one part changed at a time, at 0.99 and 0.999. The last row of the paper's table is in fixed_numbers.py
 batch      batches of 1,000 queries on 11 and 22 threads, not in the paper: one query per thread (alone) and one scan per batch (shared). The program
            prints the queries per second, and the time of a query in the answers of a shared scan is the time of its batch divided by its size
@@ -12,6 +13,7 @@ The answers go to <work folder>/<arm>-<seed>.jsonl. Every query runs once to war
 threshold tables go to <work folder>/../tables and are written once, which takes a few minutes. They do not depend on the data set.
 
 The paper uses the seeds 401 to 404 on the large data sets and 401 to 412 on the small ones, and 401 and 402 for the ablation.
+The ablation of the paper has two passes (--passes) instead of three on the large data sets and five on the small ones.
 """
 import argparse
 import os
@@ -58,8 +60,9 @@ def main():
     parser.add_argument("build", type=Path)
     parser.add_argument("dataset", type=Path)
     parser.add_argument("work", type=Path)
-    parser.add_argument("table", choices=("main", "ablation", "batch"))
+    parser.add_argument("table", choices=("main", "curve", "ablation", "batch"))
     parser.add_argument("--seeds", default="401,402,403,404")
+    parser.add_argument("--passes", type=int, default=3)
     a = parser.parse_args()
     programs = a.build / "bin"
     a.work.mkdir(parents=True, exist_ok=True)
@@ -68,14 +71,16 @@ def main():
     laws = [f"count{t}" for t in EVERY_T]
     if a.table == "ablation":
         laws += [f"{law}{t}" for law in ("kl", "hoeff") for t in EVERY_T] + ["ord192", "ord384", "ord768"]
-    missing = [law for law in laws if not all((tables / f"{law}-{ppm}.bin").exists() for ppm in (10000, 5000, 1000))]
-    if missing:
-        run(programs / "make_tables", tables, "--alpha", "0.01,0.005,0.001", *missing)
-    arms = {"main": {"stlsh": ()}, "ablation": ARMS, "batch": BATCH}[a.table]
+    levels = {"main": "0.01,0.005,0.001", "curve": "0.05,0.02,0.01,0.005,0.003,0.001"}.get(a.table, "0.01,0.001")
+    for level in levels.split(","):
+        missing = [law for law in laws if not (tables / f"{law}-{round(1e6 * float(level))}.bin").exists()]
+        if missing:
+            run(programs / "make_tables", tables, "--alpha", level, *missing)
+    arms = {"main": {"stlsh": ()}, "curve": {"curve": ()}, "ablation": ARMS, "batch": BATCH}[a.table]
     for arm, options in arms.items():
         for seed in a.seeds.split(","):
-            run(programs / "stlsh", a.dataset, "--tables", tables, "--alpha", "0.01,0.005,0.001" if a.table == "main" else "0.01,0.001",
-                "--seed", seed, *options, "--out", a.work / f"{arm}-{seed}.jsonl")
+            run(programs / "stlsh", a.dataset, "--tables", tables, "--alpha", levels,
+                "--seed", seed, "--passes", a.passes, *options, "--out", a.work / f"{arm}-{seed}.jsonl")
 
 
 if __name__ == "__main__":

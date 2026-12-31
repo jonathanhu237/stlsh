@@ -11,12 +11,14 @@ A data set is a folder with
 | `queries.bin` | the queries in the same format |
 | `ground_truth.bin` | per query `k` pairs of a Euclidean distance (32-bit float) and a row number (32-bit integer), nearest first |
 
-The distance is Euclidean. `make_dataset.py` writes such a folder from two NumPy arrays and computes the true neighbors.
+The distance is Euclidean. `make_dataset.py` writes such a folder from two NumPy arrays and computes the true neighbors. Section 6.1 of the paper names the
+source of every data set. For the four data sets with text queries, the paper uses three such folders with the same points: the evaluation queries, 1,000
+other texts and 100 images that were taken out of the data. For the LSH methods, a folder holds the first 100 queries.
 
 ## Protocol
 
 All times in the paper come from one machine, an AMD Ryzen 9 5900X (12 cores, AVX2) with 121 GB of memory that ran nothing else. A query uses one
-thread and an index is built with 22 threads. Every query runs once to warm up and then three times, except for the LSH methods (see
+thread and an index is built with 22 threads. Every query runs once to warm up and then three times, except for the LSH methods and the exact scan (see
 [baselines](../baselines/README.md#lsh-methods)). Its time is the median, and we report the mean over the queries, with k = 50. A returned point
 counts as correct when its distance is at most the distance of the 50th neighbor. `score.py` computes this from the answer files of all programs.
 
@@ -35,10 +37,11 @@ After [building](../README.md#build), from the root of the repository:
 
 ```sh
 python3 experiments/stlsh.py build <data set> work/<name> main       # query time and recall
+python3 experiments/stlsh.py build <data set> work/<name> curve      # the six miss budgets of the figure of time against recall
 python3 experiments/stlsh.py build <data set> work/<name> ablation   # one part changed at a time, and the scan of the int8 copy without the test
 python3 experiments/fixed_numbers.py <data set> work/<name>-fixed    # every fixed number halved and doubled, the last row of the ablation table
 python3 experiments/stlsh.py build <data set> work/<name> batch      # queries per second on batches of 1,000 queries, not in the paper
-python3 experiments/score.py <data set> work/<name>/*.jsonl
+python3 experiments/score.py <data set> work/<name>/*.jsonl          # --tails adds the slowest and the worst queries, --first 100 takes 100 queries
 ```
 
 The first run writes the threshold tables to `work/tables`. They depend on alpha and the number of signs only, and all data sets share them.
@@ -52,4 +55,13 @@ build/bin/calibrate <data set> --tables work/tables --seeds 1-200
 
 ## Competitors
 
-See [baselines](../baselines/README.md) for the versions, our patches and the settings of every method.
+See [baselines](../baselines/README.md) for the versions, our patches and the settings of every method. `tune.py` scores settings that were tuned on other
+queries, and `triangle.py` computes how many points a search could skip by clusters and the triangle inequality:
+
+```sh
+python3 experiments/tune.py <images> <evaluation queries> images.jsonl evaluation.jsonl
+python3 experiments/tune.py <texts> <evaluation queries> texts.jsonl evaluation.jsonl --sample 100 --clusters 20
+python3 experiments/triangle.py <data set> --clusters 4096
+```
+
+The search memory in the paper is the largest resident memory of the search process, which `/usr/bin/time -v` prints for any of these programs.
