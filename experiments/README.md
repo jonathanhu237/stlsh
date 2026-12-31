@@ -16,11 +16,12 @@ The distance is Euclidean. `make_dataset.py` writes such a folder from two NumPy
 ## Protocol
 
 All times in the paper come from one machine, an AMD Ryzen 9 5900X (12 cores, AVX2) with 121 GB of memory that ran nothing else. A query uses one
-thread and an index is built with 22 threads. Every query runs once to warm up and then three times. Its time is the median, and we report the mean
-over the queries, with k = 50. A returned point counts as correct when its distance is at most the distance of the 50th neighbor. `score.py` computes
-this from the answer files of all programs.
+thread and an index is built with 22 threads. Every query runs once to warm up and then three times, except for the LSH methods (see
+[baselines](../baselines/README.md#lsh-methods)). Its time is the median, and we report the mean over the queries, with k = 50. A returned point
+counts as correct when its distance is at most the distance of the 50th neighbor. `score.py` computes this from the answer files of all programs.
 
-Every method gets memory pages of 2 MB. For programs that use `malloc`, set this before you start them:
+Every method gets memory pages of 2 MB, except most LSH methods on MNIST, Trevi, P53 and GIST1M, which ran with pages of 4 KB. For programs that use
+`malloc`, set this before you start them:
 
 ```sh
 export GLIBC_TUNABLES=glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=33554432
@@ -34,12 +35,20 @@ After [building](../README.md#build), from the root of the repository:
 
 ```sh
 python3 experiments/stlsh.py build <data set> work/<name> main       # query time and recall
-python3 experiments/stlsh.py build <data set> work/<name> ablation   # one part changed at a time
-python3 experiments/stlsh.py build <data set> work/<name> batch      # queries per second on batches of 1,000 queries
+python3 experiments/stlsh.py build <data set> work/<name> ablation   # one part changed at a time, and the scan of the int8 copy without the test
+python3 experiments/fixed_numbers.py <data set> work/<name>-fixed    # every fixed number halved and doubled, the last row of the ablation table
+python3 experiments/stlsh.py build <data set> work/<name> batch      # queries per second on batches of 1,000 queries, not in the paper
 python3 experiments/score.py <data set> work/<name>/*.jsonl
 ```
 
 The first run writes the threshold tables to `work/tables`. They depend on alpha and the number of signs only, and all data sets share them.
+
+The bound behind the guarantee, over many draws of the directions (200 on the small data sets and 100 on the large ones):
+
+```sh
+build/bin/make_tables work/tables --alpha 0.05
+build/bin/calibrate <data set> --tables work/tables --seeds 1-200
+```
 
 ## Competitors
 

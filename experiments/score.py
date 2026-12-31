@@ -4,7 +4,8 @@
     python3 score.py <data set> <answers ...> [--k 50] [--target 0.99]
 
 Reads the lines of the stlsh program and of baselines/libraries.py (JSON) and those of the drivers in baselines/drivers
-("RESULT setting query ms ids ..."). The time of a query is the median over the passes. A returned point counts as correct when its exact
+("RESULT setting query ms ids ...", and for ADSampling "IDS setting query ms coordinates ids ...", where the setting is its position in the list of
+settings). The time of a query is the median over the passes. A returned point counts as correct when its exact
 distance is at most the k-th smallest one, up to k points in total, so points at equal distance are worth the same. The k-th distances come
 from ground_truth.bin and the distances of the answers are computed here. With --target only the fastest setting of each file that reaches
 the target is printed.
@@ -23,6 +24,9 @@ def rows(path):
     for line in path.open():
         if line.startswith("RESULT "):
             _, setting, q, ms, *ids = line.split()
+            yield setting, int(q), float(ms), list(map(int, ids))
+        elif line.startswith("IDS "):
+            _, setting, q, ms, _, *ids = line.split()
             yield setting, int(q), float(ms), list(map(int, ids))
         elif line.startswith("{"):
             r = json.loads(line)

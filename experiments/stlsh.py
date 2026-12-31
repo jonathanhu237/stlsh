@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""The rows of STLSH in the tables of the paper.
+"""The query times and recalls of STLSH.
 
     python3 stlsh.py <build folder> <data set> <work folder> main|ablation|batch [--seeds 401,402]
 
 main       STLSH at the targets 0.99, 0.995 and 0.999
-ablation   one part changed at a time, at 0.99 and 0.999
-batch      batches of 1,000 queries on 11 and 22 threads: one query per thread (alone) and one scan per batch (shared). The program prints the
-           queries per second, and the time of a query in the answers of a shared scan is the time of its batch divided by its size
+ablation   one part changed at a time, at 0.99 and 0.999. The last row of the paper's table is in fixed_numbers.py
+batch      batches of 1,000 queries on 11 and 22 threads, not in the paper: one query per thread (alone) and one scan per batch (shared). The program
+           prints the queries per second, and the time of a query in the answers of a shared scan is the time of its batch divided by its size
 
 The answers go to <work folder>/<arm>-<seed>.jsonl. Every query runs once to warm up and then three times, on one thread except in batch. The
-threshold tables go to <work folder>/../tables and are written once, which takes a few minutes. Nothing here depends on the data set.
+threshold tables go to <work folder>/../tables and are written once, which takes a few minutes. They do not depend on the data set.
+
+The paper uses the seeds 401 to 404 on the large data sets and 401 to 412 on the small ones, and 401 and 402 for the ablation.
 """
 import argparse
 import os
@@ -38,6 +40,7 @@ ARMS = {
     "directions-2048": ("--directions", 2048, "--pairs", pairs(512, 1024, 2048)),
     "directions-8192": ("--directions", 8192, "--pairs", pairs(*EVERY_M)),
     "no-int8-bound": ("--int8", 0),
+    "int8-scan": ("--sign-test", 0),
     "visits-by-bound": ("--by-bound", 1),
 }
 BATCH = {f"{name}-{threads}": ("--threads", threads, *more) for threads in (11, 22) for name, more in (("alone", ()), ("shared", ("--batch", 1000)))}

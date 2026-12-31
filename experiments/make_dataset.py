@@ -19,8 +19,8 @@ def main():
     norm, truth = (base.astype(np.float64) ** 2).sum(1), np.empty((len(queries), k), PAIR)
     for start in range(0, len(queries), 64):
         block = queries[start:start + 64]
-        near = norm - 2. * (block @ base.T)
-        for i, row in enumerate(near):  # the best 2 k by the fast formula, then exact distances
+        near = norm - 2. * (block.astype(np.float64) @ base.T)
+        for i, row in enumerate(near):  # the best 2 k by |x|^2 - 2 q.x in double precision, then their distances from the differences
             q, ids = block[i].astype(np.float64), np.argpartition(row, min(2 * k, len(base) - 1))[:2 * k]
             distance = np.sqrt(((base[ids].astype(np.float64) - q) ** 2).sum(1))
             best = np.lexsort((ids, distance))[:k]
