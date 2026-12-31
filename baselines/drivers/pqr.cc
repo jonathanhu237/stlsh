@@ -530,7 +530,7 @@ int main(int argc, char** argv) {
       for (int nprobe : {0, 1}) {
         Searcher searcher(ix, s1, k, nprobe, eps, two);
         QueryOut found;
-        for (int pass = 0; pass < 2; ++pass)  // the first one warms up
+        for (int pass = 0; pass < 4; ++pass)  // the first one warms up
           for (int q = 0; q < data.nq; ++q) {
             const auto start = bench::Clock::now();
             searcher.Run(data.query(q), &found);

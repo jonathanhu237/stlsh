@@ -1,10 +1,10 @@
 // ADSampling HNSW++ (Gao and Long, SIGMOD 2023), compiled against the unmodified upstream sources
-// (github.com/gaoj0017/ADSampling, src/hnswlib, commit in ../README.md). Only the input, output and the parallel build
+// (github.com/gaoj0017/ADSampling, src/hnswlib, revision in ../README.md). Only the input, output and the parallel build
 // loop are ours (the upstream hnswlib takes the same locks for parallel inserts):
 //   build  <rotated base> <n> <d> <M> <efConstruction> <index out>     all threads
 //   search <index> <queries.bin> <nq> <rotation P (d x d)> <k> <ef list> <epsilon0> <adaptive>
-//          adaptive = 1 is HNSW++, 0 is plain HNSW on the same graph. Each ef is listed four times by the caller.
-//          Output lines: IDS <setting> <query> <ms> <dimensions scanned> <ids...>
+//          adaptive = 1 is HNSW++, 0 is plain HNSW on the same graph. One pass to warm up, then three timed ones.
+//          Output lines: IDS <ef> <query> <ms> <dimensions scanned> <ids...>
 #define EIGEN_DONT_PARALLELIZE
 #include <chrono>
 #include <cstdint>
@@ -66,7 +66,7 @@ int main(int argc, char** argv) {
     std::vector<float> rq(d);
     for (size_t s = 0; s < efs.size(); ++s) {
       g.setEf(efs[s]);
-      for (size_t i = 0; i < nq; ++i) {
+      for (int pass = 0; pass < 4; ++pass) for (size_t i = 0; i < nq; ++i) {  // the first pass warms up
         const unsigned long long before = adsampling::tot_dimension + adsampling::tot_full_dist * d;
         const auto t0 = std::chrono::steady_clock::now();
         const float* qi = &q[i * d];
@@ -78,9 +78,10 @@ int main(int argc, char** argv) {
         }
         auto knn = g.searchKnn(rq.data(), k, adaptive);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (!pass) continue;
         std::vector<size_t> ids;
         while (!knn.empty()) { ids.push_back(knn.top().second); knn.pop(); }
-        std::printf("IDS %zu %zu %.6f %llu", s, i, ms,
+        std::printf("IDS %d %zu %.6f %llu", efs[s], i, ms,
                     adsampling::tot_dimension + adsampling::tot_full_dist * d - before);
         for (auto it = ids.rbegin(); it != ids.rend(); ++it) std::printf(" %zu", *it);
         std::printf("\n");

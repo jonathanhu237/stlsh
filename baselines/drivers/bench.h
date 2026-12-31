@@ -57,15 +57,17 @@ struct Data {
   }
   const float* point(int i) const { return x.data() + size_t(i) * d; }
   const float* query(int i) const { return q.data() + size_t(i) * d; }
+  // Times every query <passes> times. With more than one pass, another one goes first to warm up.
   template<class Search>
-  void sweep(int argc, char** argv, Search search) const {
+  void sweep(int argc, char** argv, Search search, int passes = 1) const {
     for (int s = 2; s < argc; ++s) {
-      for (int i = 0; i < nq; ++i) {
-        auto t = Clock::now();
-        auto ids = search(query(i), std::atof(argv[s]));
-        double ms = 1000 * elapsed(t);
-        emit(s - 2, i, ms, ids);
-      }
+      for (int pass = passes > 1 ? -1 : 0; pass < passes; ++pass)
+        for (int i = 0; i < nq; ++i) {
+          auto t = Clock::now();
+          auto ids = search(query(i), std::atof(argv[s]));
+          double ms = 1000 * elapsed(t);
+          if (pass >= 0) emit(s - 2, i, ms, ids);
+        }
       std::fflush(stdout);
     }
   }

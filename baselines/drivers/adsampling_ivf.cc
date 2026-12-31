@@ -1,13 +1,13 @@
 // ADSampling IVF++ (Gao and Long, SIGMOD 2023), compiled against the unmodified upstream sources
-// (github.com/gaoj0017/ADSampling, src/, commit in ../README.md). Only the input and output are ours:
+// (github.com/gaoj0017/ADSampling, src/, revision in ../README.md). Only the input and output are ours:
 //   build  <rotated base> <n> <d> <rotated centroids> <C> <assignments u32> <d0> <index out>
 //          d0 = 32 gives IVF++ (first 32 dimensions in a separate array), d0 = d gives plain IVF.
 //          Lists follow the given assignments (the upstream builder assigns by a serial scan, which gives the
 //          same nearest centroids but takes hours on GIST1M).
 //   search <index> <queries.bin> <nq> <rotation P (d x d)> <k> <nprobe list> <epsilon0>
-//          Each nprobe value is listed four times by the caller (one warm pass, three timed passes). Each query is
+//          One pass to warm up, then three timed ones. Each query is
 //          rotated inside the timed region, as the upstream program adds the rotation time per query.
-//          Output lines: IDS <setting> <query> <ms> <dimensions scanned> <ids...>
+//          Output lines: IDS <nprobe> <query> <ms> <dimensions scanned> <ids...>
 #define EIGEN_DONT_PARALLELIZE
 #include <chrono>
 #include <cstdint>
@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
     adsampling::D = d;
     std::vector<float> rq(d);
     for (size_t s = 0; s < probes.size(); ++s) {
-      for (size_t i = 0; i < nq; ++i) {
+      for (int pass = 0; pass < 4; ++pass) for (size_t i = 0; i < nq; ++i) {  // the first pass warms up
         const unsigned long long before = adsampling::tot_dimension;
         const auto t0 = std::chrono::steady_clock::now();
         const float* qi = &q[i * d];
@@ -91,9 +91,10 @@ int main(int argc, char** argv) {
         }
         ResultHeap knn = ivf.search(rq.data(), k, probes[s]);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (!pass) continue;
         std::vector<size_t> ids;
         while (!knn.empty()) { ids.push_back(knn.top().second); knn.pop(); }
-        std::printf("IDS %zu %zu %.6f %llu", s, i, ms, adsampling::tot_dimension - before);
+        std::printf("IDS %d %zu %.6f %llu", probes[s], i, ms, adsampling::tot_dimension - before);
         for (auto it = ids.rbegin(); it != ids.rend(); ++it) std::printf(" %zu", *it);
         std::printf("\n");
       }

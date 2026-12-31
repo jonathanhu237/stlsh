@@ -1,7 +1,7 @@
 // HNSW with hnswlib 0.8.0 (third_party/), Euclidean distance.
 //
 //   hnsw build <data set> <index> <M> <efConstruction>     all threads
-//   hnsw search <data set> <index> <ef ...>                one thread, output as in bench.h
+//   hnsw search <data set> <index> <ef ...>                one thread, three passes, output as in bench.h, BENCH_K neighbors (50)
 #include <omp.h>
 
 #include <cstring>
@@ -26,11 +26,12 @@ int main(int argc, char** argv) {
     return std::printf("BUILD %.3f %lld\n", seconds, static_cast<long long>(file.tellg())), 0;
   }
   hnswlib::HierarchicalNSW<float> graph(&space, argv[3]);
+  const char* k = std::getenv("BENCH_K");
   data.sweep(argc - 2, argv + 2, [&](const float* q, double ef) {
     graph.setEf(size_t(ef));
-    auto found = graph.searchKnn(q, 50);
+    auto found = graph.searchKnn(q, k ? std::atoi(k) : 50);
     std::vector<long> ids(found.size());
     for (size_t i = ids.size(); i-- > 0; found.pop()) ids[i] = long(found.top().second);
     return ids;
-  });
+  }, 3);
 }

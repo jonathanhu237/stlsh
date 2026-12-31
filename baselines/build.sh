@@ -3,7 +3,7 @@
 #
 #   bash baselines/build.sh <work folder> <method ...>
 #
-# Methods: scan hnsw dblsh pmlsh srs lshapg detlsh qalsh puffinn falconnpp lccs roargraph. The programs go to <work folder>/bin.
+# Methods: scan hnsw dblsh pmlsh srs lshapg detlsh qalsh puffinn falconnpp lccs roargraph adsampling pqr. The programs go to <work folder>/bin.
 # RaBitQ, SymphonyQG, Faiss, TurboQuant and Vamana come from Python packages (see README.md).
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -80,6 +80,10 @@ for method in "$@"; do
       patch -p1 < "$here/patches/roargraph.patch"
       g++ -std=c++17 -Ofast -DNDEBUG -march=native -mtune=native -ftree-vectorize -DINFO -fopenmp -Iinclude -I../robin-map/include \
         src/index_bipartite.cpp src/index.cpp "$drivers/roargraph.cc" -o "$bin/roargraph" ;;
+    adsampling)
+      fetch adsampling https://github.com/gaoj0017/ADSampling 0d05ba42d73a75036ed9b223ee7911c6cc471450
+      for part in ivf hnsw; do g++ "${flags[@]}" -ffast-math -w -Isrc "$drivers/adsampling_$part.cc" -o "$bin/adsampling_$part"; done ;;
+    pqr) g++ "${flags[@]}" "$drivers/pqr.cc" -o "$bin/pqr" ;;
     *) echo "unknown method $method" >&2; exit 2 ;;
   esac
 done

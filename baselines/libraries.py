@@ -2,14 +2,14 @@
 """The competitors that come as Python packages: RaBitQ, SymphonyQG, Faiss IVF-PQ, TurboQuant and Vamana.
 
     python3 libraries.py build  <data set> <method> <index> [--lists 4096]
-    python3 libraries.py search <data set> <method> <index> <settings ...> --out answers.jsonl
+    python3 libraries.py search <data set> <method> <index> <settings ...> --out answers.jsonl [--k 50]
 
 method        settings                              package
 rabitq        nprobe                                rabitqlib 0.10.1, raw vectors (RABITQ_EPS sets its error bound, see README.md)
 rabitq5       nprobe                                rabitqlib 0.10.1, 5 bits per coordinate
 rabitq9       nprobe                                rabitqlib 0.10.1, 9 bits per coordinate
 symphonyqg    ef                                    rabitqlib 0.10.1
-faiss         nprobe:f  (50 f exact distances)      faiss-cpu 1.16.1, IVF-PQ with 4-bit fast scan
+faiss         nprobe:f  (k f exact distances)       faiss-cpu 1.16.1, IVF-PQ with 4-bit fast scan
 turboquant2   nprobe:f                              faiss-cpu 1.16.1, 2 bits per coordinate
 turboquant4   nprobe:f                              faiss-cpu 1.16.1, 4 bits per coordinate
 vamana        width of the search window            scalable-vs 0.5.1, 32-bit floats
@@ -33,7 +33,6 @@ from pathlib import Path
 
 import numpy as np
 
-K = 50
 RABITQ_BITS = {"rabitq": 32, "rabitq5": 5, "rabitq9": 9}  # 32: codes of 1 bit and the raw vectors
 
 
@@ -118,16 +117,16 @@ def build(base, method, path, threads, count):
     return seconds
 
 
-def searcher(base, method, path):
+def searcher(base, method, path, k):
     """A function from a setting to a function from a query to ids."""
     if method in RABITQ_BITS:
         from rabitqlib import IvfIndex
         index = IvfIndex.load(str(path))
-        return lambda s: lambda q: index.search(q, k=K, nprobe=int(s), num_threads=1)[0]
+        return lambda s: lambda q: index.search(q, k=k, nprobe=int(s), num_threads=1)[0]
     if method == "symphonyqg":
         from rabitqlib import SymqgIndex
         index = SymqgIndex.load(str(path))
-        return lambda s: lambda q: index.search(q, k=K, ef_search=int(s), num_threads=1)[0]
+        return lambda s: lambda q: index.search(q, k=k, ef_search=int(s), num_threads=1)[0]
     if method in ("vamana", "vamana16"):
         import svs
         half = method == "vamana16"
@@ -136,7 +135,7 @@ def searcher(base, method, path):
 
         def window(s):
             index.search_window_size = int(s)
-            return lambda q: index.search(q, K)[0]
+            return lambda q: index.search(q, k)[0]
         return window
     import faiss
     faiss.omp_set_num_threads(1)
@@ -146,7 +145,7 @@ def searcher(base, method, path):
             nprobe, f = s.split(":")
             faiss.ParameterSpace().set_index_parameter(index, "nprobe", int(nprobe))
             index.k_factor = float(f)
-            return lambda q: index.search(q, K)[1]
+            return lambda q: index.search(q, k)[1]
         return probes
     flat = faiss.IndexFlatL2(base.shape[1])
     flat.add(base)
@@ -156,7 +155,7 @@ def searcher(base, method, path):
         nprobe, f = s.split(":")
         inner = faiss.SearchParametersPreTransform(index_params=faiss.IVFPQSearchParameters(nprobe=int(nprobe)))
         parameters = faiss.IndexRefineSearchParameters(k_factor=float(f), base_index_params=inner)
-        return lambda q: refined.search(q, K, params=parameters)[1]
+        return lambda q: refined.search(q, k, params=parameters)[1]
     rerank.keep = flat
     return rerank
 
@@ -169,6 +168,7 @@ def main():
     parser.add_argument("index", type=Path)
     parser.add_argument("settings", nargs="*")
     parser.add_argument("--lists", type=int, default=4096, help="lists of an IVF index, for build")
+    parser.add_argument("--k", type=int, default=50, help="neighbors, for search")
     parser.add_argument("--out", type=Path)
     a = parser.parse_args()
     base, queries = data(a.dataset)
@@ -177,7 +177,7 @@ def main():
         print(json.dumps(dict(method=a.method, build_s=build(base, a.method, a.index, threads, a.lists), threads=threads)))
         return
     os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
-    prepare = searcher(base, a.method, a.index)
+    prepare = searcher(base, a.method, a.index, a.k)
     with a.out.open("w") as out:
         for setting in a.settings:
             search, total = prepare(setting), 0.
@@ -189,7 +189,7 @@ def main():
                     ms = 1e3 * (time.perf_counter() - start)
                     if step >= 0:
                         total += ms
-                        print(json.dumps({"setting": setting, "pass": step, "query": q, "ms": ms, "ids": np.asarray(ids).ravel()[:K].tolist()}), file=out)
+                        print(json.dumps({"setting": setting, "pass": step, "query": q, "ms": ms, "ids": np.asarray(ids).ravel()[:a.k].tolist()}), file=out)
             print(f"{a.method} {setting}: {total / 3 / len(queries):.3f} ms per query", flush=True)
 
 
