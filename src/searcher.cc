@@ -15,6 +15,10 @@ Searcher::Searcher(Searcher&&) noexcept = default;
 std::vector<Neighbor> Searcher::Search(const float* q, Statistics* statistics) {
   QueryState& s = state_->query;
   s.Begin(q);
+  if (!s.options.sign_test) {
+    s.ScanInt8();
+    return s.Finish(statistics);
+  }
   s.SetTest();
   s.CountMismatches();
   s.Open();

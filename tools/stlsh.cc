@@ -1,12 +1,12 @@
 // Builds an index of a data set and times its queries.
 //
 //   stlsh <data set> --tables <folder> [--alpha 0.01,0.001] [--k 50] [--seed 1] [--directions 4096] [--pairs 4096:384,2048:192]
-//         [--law count|hoeff|kl|ord] [--randomized 1] [--int8 1] [--by-bound 0] [--queries 0] [--passes 3] [--threads 1]
+//         [--law count|hoeff|kl|ord] [--randomized 1] [--sign-test 1] [--int8 1] [--by-bound 0] [--queries 0] [--passes 3] [--threads 1]
 //         [--batch 0] [--out answers.jsonl]
 //
 // Every query runs on one thread. With --threads T, T threads take the queries one by one. With --batch B, the T threads
 // answer B queries at a time with one scan of the signs, and the time of a query is the time of its batch divided by its size. The output has one
-// line per query, pass and level. --law, --randomized, --int8 and --by-bound are for the ablation study.
+// line per query, pass and level. --law, --randomized, --sign-test, --int8 and --by-bound are for the ablation study.
 #include <omp.h>
 
 #include <chrono>
@@ -35,7 +35,7 @@ std::vector<std::string> Split(const std::string& text, char at) {
 
 int Run(int argc, char** argv) {
   std::map<std::string, std::string> o{{"tables", ""}, {"alpha", "0.01"}, {"k", "50"}, {"seed", "1"}, {"directions", "4096"}, {"pairs", ""},
-                                       {"law", "count"}, {"randomized", "1"}, {"int8", "1"}, {"by-bound", "0"},
+                                       {"law", "count"}, {"randomized", "1"}, {"sign-test", "1"}, {"int8", "1"}, {"by-bound", "0"},
                                        {"queries", "0"}, {"passes", "3"}, {"threads", "1"}, {"batch", "0"}, {"out", ""}};
   if (argc < 2 || argc % 2) throw std::runtime_error("usage: stlsh <data set> --tables <folder> [--option value ...], see the top of tools/stlsh.cc");
   for (int i = 2; i < argc; i += 2) {
@@ -59,6 +59,7 @@ int Run(int argc, char** argv) {
   search.tables = o["tables"];
   search.law = o["law"];
   search.randomized = o["randomized"] != "0";
+  search.sign_test = o["sign-test"] != "0";
   search.int8_bound = o["int8"] != "0";
   search.by_bound = o["by-bound"] == "1";
   for (const std::string& pair : Split(o["pairs"], ',')) {

@@ -29,6 +29,7 @@ struct BatchSearcher::State {
   State(const Index& index, const SearchOptions& options, int t) : setup(index, options, kLargestT), threads(t) {
     if (threads < 1) throw std::invalid_argument("threads < 1");
     if (options.by_bound) throw std::invalid_argument("a batch visits the points in storage order");
+    if (!options.sign_test) throw std::invalid_argument("a batch shares the scan of the signs, so it needs the sign test");
     for (const auto& c : setup.choices)
       if (c.t > kMaxByteSigns || c.t % 16) throw std::invalid_argument("a batch needs t <= 448, a multiple of 16");
     const int n = setup.x.n, step = std::max(1, n / kOpeningSample);

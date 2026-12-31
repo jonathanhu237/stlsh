@@ -1,8 +1,8 @@
 # STLSH: nearest neighbor search with sign tests
 
 STLSH finds the k nearest neighbors of a query under Euclidean distance, in memory and on the CPU. You choose a number alpha, and every true neighbor is
-missing from the answer with probability at most alpha, for any data and any query. There is nothing to tune: with alpha = 0.01 the expected recall is at
-least 0.99.
+missing from the answer with probability at most alpha, for every data set and every query that do not depend on the random seed. There is nothing to
+tune: with alpha = 0.01 the expected recall is at least 0.99.
 
 The index holds one bit per point and random direction, the side of the direction on which the point lies. A query picks the directions along which it is
 strongest and counts for every point on how many of them the two lie on different sides. Many differences are evidence that the point is far away. STLSH
@@ -68,7 +68,7 @@ python3 experiments/score.py <data set> answers.jsonl
 |---|---|
 | `include/stlsh` | the interface of the library |
 | `src` | the library |
-| `tools` | the command line and the generator of the threshold tables |
+| `tools` | the command line, the generator of the threshold tables and a check of the bound behind the guarantee |
 | `examples`, `tests` | an example, and tests that compare the search with a plain loop and check the share of missing neighbors |
 | `experiments` | scripts for the experiments of the paper |
 | `baselines` | build scripts, patches and drivers for the methods that we compare with |

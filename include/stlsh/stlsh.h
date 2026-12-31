@@ -4,8 +4,8 @@
 // how often the sign of a point differs from its own, and a binomial test at level alpha drops the points that are farther than the
 // current k-th distance. What the test keeps meets an int8 lower bound on its distance and then its exact distance.
 //
-// Guarantee: for every query, each of the k nearest points is missing from the answer with probability at most alpha, over the random
-// directions and the random numbers of the test. The choice of (m, t) uses neither, so it affects the time only.
+// Guarantee: for every data set and query that do not depend on the seed, each of the k nearest points is missing from the answer with
+// probability at most alpha, over the random directions and the random numbers of the test. The choice of (m, t) uses neither, so it affects the time only.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -61,6 +61,7 @@ struct SearchOptions {
   // For the ablation study. The defaults are the method.
   std::string law = "count";  // the test: count (exact, randomized), hoeff, kl (Hoeffding and Chernoff bounds), ord (the first t directions)
   bool randomized = true;     // false: the exact test without randomization
+  bool sign_test = true;      // false: no test, every point meets the int8 lower bound, and the answer is exact
   bool int8_bound = true;     // false: no int8 lower bound before the exact distance
   bool by_bound = false;      // true: after the opening, the points are sorted by their bounds and visited in this order
 };

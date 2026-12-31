@@ -32,7 +32,7 @@ inline float LowerBound(float a, float b, float cosine, float norms) {
   return std::max(0.f, std::fma(-8e-6f, norms, value));
 }
 
-// The same for all points whose lengths lie in [low, high], in double precision and never above the bound of any of them.
+// The same for all points whose lengths lie in [low, high], in double precision and with a wider margin for the rounding.
 inline double GroupBound(double low, double high, double b, double cosine) {
   const double lo = low * .999999 * (1 - 1e-7), hi = high * 1.000001 * (1 + 1e-7);
   const double p = b * cosine, v = std::min(hi, std::max(lo, p));
@@ -169,8 +169,8 @@ struct QueryState {
 
   // The pair with the least cost 4 m d + n t / 8 + 3 f n b, in bytes: the directions, the signs, and the int8 rows (b bytes) of the share f of the
   // points that pass the test. A sample point at squared distance D passes with probability about Phi(z + S(needed) - S(cosine)), with z the normal
-  // quantile of 1 - alpha, S the scores of the pair, and needed the cosine that the point would have at the k-th distance. The sample was
-  // drawn before the directions, and neither they nor the signs are read here, so the guarantee holds for the chosen pair.
+  // quantile of 1 - alpha, S the scores of the pair, and needed the cosine that the point would have at the k-th distance. The sample is
+  // drawn with a seed of its own, and neither the directions nor the signs are read here, so the guarantee holds for the chosen pair.
   const Setup::Choice& Choose() {
     const auto& choices = setup.choices;
     if (choices.size() == 1 || !(length > 0)) return choices.front();
@@ -535,12 +535,23 @@ struct QueryState {
     Visit();
   }
 
+  // In place of the test: one pass over all points in storage order with the int8 bound and the exact distance. The answer is exact.
+  void ScanInt8() {
+    double root = kInfinity;
+    for (int p = 0; p < x.n; ++p) {
+      if (int(best.size()) == options.k && FartherByInt8(p, root)) continue;
+      Verify(p);
+      root = std::sqrt(Radius2()) * (1 + 1e-12);
+    }
+  }
+
   // ---- The steps of a search ----
 
   void Begin(const float* q) {
     best.clear(), list.clear(), bound.clear();
     passed = distances = 0;
     SetQuery(q);
+    if (!options.sign_test) return;
     pair = &Choose();
     m = pair->m, t = pair->t;
     bytes = t <= kMaxByteSigns;

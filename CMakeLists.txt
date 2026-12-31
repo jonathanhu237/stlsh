@@ -29,6 +29,11 @@ target_link_libraries(stlsh_tool PRIVATE stlsh)
 add_executable(make_tables tools/make_tables.cc)
 target_link_libraries(make_tables PRIVATE OpenMP::OpenMP_CXX ${MPFR_LIBRARY} ${GMP_LIBRARY})
 
+# The check of the bound behind the guarantee. It uses the inside of the library.
+add_executable(calibrate tools/calibrate.cc)
+target_include_directories(calibrate PRIVATE src)
+target_link_libraries(calibrate PRIVATE stlsh)
+
 add_executable(example examples/example.cc)
 target_link_libraries(example PRIVATE stlsh)
 
