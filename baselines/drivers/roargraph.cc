@@ -1,5 +1,6 @@
 // RoarGraph (VLDB 2024), github.com/matchyc/RoarGraph at commit 7c9ef95 with roargraph.patch: index construction from the exact neighbours of
-// training queries, and single queries on one thread. The vectors have unit length, so the inner product gives the order of the L2 distance.
+// training queries (roargraph_knn.py), and single queries on one thread. If all points have length 1, the program uses the inner product, which then
+// gives the order of the L2 distance. Otherwise it uses the L2 distance itself.
 //   roar build <base.bin> <d> <knn.bin> <index> <N_q> <M> <L> <threads>
 //   roar search <base.bin> <d> <queries.bin> <index> <k> <L,L,...> <out.jsonl> <ground_truth.bin> <stop>
 //       one warm and three timed passes per L, until the recall reaches <stop>. The truth has 100 pairs (distance, id) per query.
@@ -39,6 +40,18 @@ Buffer Load(const char *path, size_t &count) {
     return x;
 }
 
+efanna2e::Metric MetricOf(const float *x, size_t n, unsigned d) {
+    bool unit = true;
+#pragma omp parallel for reduction(&& : unit)
+    for (size_t i = 0; i < n; ++i) {
+        double s = 0;
+        for (unsigned j = 0; j < d; ++j) s += double(x[i * d + j]) * x[i * d + j];
+        unit = unit && s > 1 - 1e-4 && s < 1 + 1e-4;
+    }
+    std::cerr << (unit ? "points of length 1, inner product\n" : "L2 distance\n");
+    return unit ? efanna2e::INNER_PRODUCT : efanna2e::L2;
+}
+
 double Ms(std::chrono::steady_clock::time_point a) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); }
 
 }  // namespace
@@ -56,7 +69,7 @@ int main(int argc, char **argv) {
         p.Set<uint32_t>("M_pjbp", std::stoul(argv[7]));
         p.Set<uint32_t>("L_pjpq", std::stoul(argv[8]));
         p.Set<uint32_t>("num_threads", threads);
-        efanna2e::IndexBipartite index(d, cells / d + trained, efanna2e::INNER_PRODUCT, nullptr);
+        efanna2e::IndexBipartite index(d, cells / d + trained, MetricOf(base.get(), cells / d, d), nullptr);
         index.LoadLearnBaseKNN(argv[4]);
         omp_set_num_threads(threads);
         const auto t = std::chrono::steady_clock::now();
@@ -73,7 +86,7 @@ int main(int argc, char **argv) {
     const Buffer truth = Load(argv[9], pairs);
     const auto *near = reinterpret_cast<const uint32_t *>(truth.get());
     if (pairs != nq * 200) return std::cerr << "truth size\n", 1;
-    Roar index(d, cells / d, efanna2e::INNER_PRODUCT, nullptr);
+    Roar index(d, cells / d, MetricOf(base.get(), cells / d, d), nullptr);
     index.Data(base.get(), cells / d);
     index.LoadProjectionGraph(argv[5]);
     index.InitVisitedListPool(1);

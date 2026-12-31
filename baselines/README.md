@@ -11,7 +11,8 @@ change how a method searches. The drivers print one line per setting and query, 
 
 ## LSH methods
 
-All of them run on one thread and time each setting once.
+All of them run on one thread. A run times each setting once. On MNIST, Trevi and P53 we ran the best settings again, three times for each of two random
+seeds where the program has one.
 
 | Method | Source and revision | Settings |
 |---|---|---|
@@ -42,7 +43,7 @@ and `BENCH_WIDTH`, `qalsh` reads c from `BENCH_C`, and `puffinn` its memory in G
 | TurboQuant | faiss-cpu 1.16.1, `libraries.py` | 4,096 lists, 2 or 4 bits per dimension, otherwise as IVF-PQ |
 | Vamana | scalable-vs 0.5.1, `libraries.py` | degree 64, window 200 for the construction, alpha = 1.2, search window up to 20,480, 32-bit or 16-bit floats |
 | IVF++, HNSW++ | [gaoj0017/ADSampling](https://github.com/gaoj0017/ADSampling), [adsampling_ivf.cc](drivers/adsampling_ivf.cc), [adsampling_hnsw.cc](drivers/adsampling_hnsw.cc) | 4,096 lists, M = 32 with efConstruction 500, error bound 2.1, 3 or 4 |
-| RoarGraph | [matchyc/RoarGraph](https://github.com/matchyc/RoarGraph) `7c9ef95`, [roargraph.cc](drivers/roargraph.cc) | the authors' parameters, built from text queries. The patch adds a distance function for AVX2 |
+| RoarGraph | [matchyc/RoarGraph](https://github.com/matchyc/RoarGraph) `7c9ef95`, [roargraph.cc](drivers/roargraph.cc) | the authors' parameters. The training queries are text queries, or the points themselves on the data sets without OOD queries, and [roargraph_knn.py](roargraph_knn.py) finds their neighbors. The patch adds a distance function for AVX2 |
 
 The authors' code of PQR-Search needs AVX-512. To run it with AVX2, compile its kernels with [SIMDe](https://github.com/simd-everywhere/simde) 0.8.2 on the
 include path and with `-include baselines/drivers/pqr_simde_shim.h`, which adds the eight instructions that SIMDe lacks.

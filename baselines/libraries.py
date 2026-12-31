@@ -6,12 +6,14 @@
 
 method        settings                              package
 rabitq        nprobe                                rabitqlib 0.10.1, raw vectors (RABITQ_EPS sets its error bound, see README.md)
+rabitq5       nprobe                                rabitqlib 0.10.1, 5 bits per coordinate
 rabitq9       nprobe                                rabitqlib 0.10.1, 9 bits per coordinate
 symphonyqg    ef                                    rabitqlib 0.10.1
 faiss         nprobe:f  (50 f exact distances)      faiss-cpu 1.16.1, IVF-PQ with 4-bit fast scan
 turboquant2   nprobe:f                              faiss-cpu 1.16.1, 2 bits per coordinate
 turboquant4   nprobe:f                              faiss-cpu 1.16.1, 4 bits per coordinate
 vamana        width of the search window            scalable-vs 0.5.1, 32-bit floats
+vamana16      width of the search window            the same graph, and the vectors as 16-bit floats
 
 The build uses all threads that the process may use. The search uses one thread and one query per call: one pass to warm up, then three timed ones,
 with one line per setting, pass and query in the format of the stlsh program. The time includes the call from Python, some tens of microseconds.
@@ -32,6 +34,7 @@ from pathlib import Path
 import numpy as np
 
 K = 50
+RABITQ_BITS = {"rabitq": 32, "rabitq5": 5, "rabitq9": 9}  # 32: codes of 1 bit and the raw vectors
 
 
 def data(folder):
@@ -75,9 +78,9 @@ def turboquant(base, bits, count):
 def build(base, method, path, threads, count):
     """Returns the seconds without the writing of the index."""
     d, start = base.shape[1], time.perf_counter()
-    if method in ("rabitq", "rabitq9"):
+    if method in RABITQ_BITS:
         from rabitqlib import IvfIndex
-        index = IvfIndex(d, count, nbits=9 if method == "rabitq9" else 32, metric="l2", seed=42)
+        index = IvfIndex(d, count, nbits=RABITQ_BITS[method], metric="l2", seed=42)
         clustering = index.cp
         clustering.niter = 10
         index.cp = clustering
@@ -89,13 +92,17 @@ def build(base, method, path, threads, count):
         index = SymqgIndex(d, max_degree=32, metric="l2", nbits=32, ef_construction=200, init="pipnn")
         index.add(base, num_threads=threads)
         write = lambda: index.save(str(path))
-    elif method == "vamana":
+    elif method in ("vamana", "vamana16"):
         import svs
         index = svs.Vamana.build(svs.VamanaBuildParameters(alpha=1.2, graph_max_degree=64, window_size=200), base, svs.DistanceType.L2, num_threads=threads)
 
         def write():
             path.mkdir(parents=True, exist_ok=True)
             index.save(*(str(path / part) for part in ("config", "graph", "data")))
+            if method == "vamana16":
+                svs.write_vecs(base.astype(np.float16), str(path / "data16.hvecs"))
+                svs.convert_vecs_to_svs(str(path / "data16.hvecs"), str(path / "data16.svs"), dtype=svs.DataType.float16)
+                (path / "data16.hvecs").unlink()
     else:
         import faiss
         faiss.omp_set_num_threads(threads)
@@ -113,7 +120,7 @@ def build(base, method, path, threads, count):
 
 def searcher(base, method, path):
     """A function from a setting to a function from a query to ids."""
-    if method in ("rabitq", "rabitq9"):
+    if method in RABITQ_BITS:
         from rabitqlib import IvfIndex
         index = IvfIndex.load(str(path))
         return lambda s: lambda q: index.search(q, k=K, nprobe=int(s), num_threads=1)[0]
@@ -121,9 +128,10 @@ def searcher(base, method, path):
         from rabitqlib import SymqgIndex
         index = SymqgIndex.load(str(path))
         return lambda s: lambda q: index.search(q, k=K, ef_search=int(s), num_threads=1)[0]
-    if method == "vamana":
+    if method in ("vamana", "vamana16"):
         import svs
-        vectors = svs.VectorDataLoader(str(path / "data"), svs.DataType.float32, dims=base.shape[1])
+        half = method == "vamana16"
+        vectors = svs.VectorDataLoader(str(path / ("data16.svs" if half else "data")), svs.DataType.float16 if half else svs.DataType.float32, dims=base.shape[1])
         index = svs.Vamana(str(path / "config"), svs.GraphLoader(str(path / "graph")), vectors, svs.DistanceType.L2, num_threads=1)
 
         def window(s):
@@ -157,7 +165,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=("build", "search"))
     parser.add_argument("dataset", type=Path)
-    parser.add_argument("method", choices=("rabitq", "rabitq9", "symphonyqg", "faiss", "turboquant2", "turboquant4", "vamana"))
+    parser.add_argument("method", choices=(*RABITQ_BITS, "symphonyqg", "faiss", "turboquant2", "turboquant4", "vamana", "vamana16"))
     parser.add_argument("index", type=Path)
     parser.add_argument("settings", nargs="*")
     parser.add_argument("--lists", type=int, default=4096, help="lists of an IVF index, for build")
