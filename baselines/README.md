@@ -24,7 +24,7 @@ runs.
 | PM-LSH | [Jacyhust/PM-LSH](https://github.com/Jacyhust/PM-LSH) `7dc54ba` | 15 projections, c from 1.1 to 2, beta from 0.002 to 1, alpha1 from 1/e down to 1e-10 |
 | DET-LSH | [WeiJiuQi/DET-LSH](https://github.com/WeiJiuQi/DET-LSH) `f54bcdd` | K = 16, L = 4, leaves of 100 points (the next of 1,000 and 10,000 where that fails to build), beta from 0.005 to 1, no limit on the radius |
 | DB-LSH | [Jacyhust/DB-LSH](https://github.com/Jacyhust/DB-LSH) `9e0f446` | c = 1.5, L = 5, K = 10, beta from 0.001 to 1, the authors' first radius where they give one and 1 otherwise |
-| PUFFINN | [puffinn/puffinn](https://github.com/puffinn/puffinn) `fd86b0d` | independent SimHash tables, no filter, target recall 0.5 to 0.9999, 4 to 32 GB. Two added coordinates turn the distance into an angle. The driver asks for 100 neighbors and keeps the nearest 50. The patch replaces 16-bit vectors by floats and limits the number of tables (`BENCH_PUFFINN_TABLES`, 64 by default) |
+| PUFFINN | [puffinn/puffinn](https://github.com/puffinn/puffinn) `fd86b0d` | independent SimHash tables, no filter, target recall 0.5 to 0.9999, 4 to 32 GiB. Two added coordinates turn the distance into an angle. The driver asks for 100 neighbors and keeps the nearest 50. The patch replaces 16-bit vectors by floats and limits the number of tables (`BENCH_PUFFINN_TABLES`, 64 by default) |
 | LCCS-LSH | [1flei/lccs-lsh](https://github.com/1flei/lccs-lsh) `c903e55` | L = 128, the authors' width where they give one and otherwise the median distance between random points, 1 to 8,192 scan steps |
 | QALSH | [HuangQiang/QALSH_Mem](https://github.com/HuangQiang/QALSH_Mem) `c3e92ae` | c from 1.1 to 3, 100 candidates up to all points (`BENCH_CAP`) |
 | SRS | [DBAIWangGroup/SRS](https://github.com/DBAIWangGroup/SRS) `0bdf8aa` | 6 projections, c = 4 with the authors' parameters, c = 1 with 0.3% to all points, and early stopping with probability 0.5 to 0.9999 |
@@ -32,7 +32,7 @@ runs.
 | R2LSH, VHP | sent to us by their authors | We may not pass on the code. Please ask the authors |
 
 `falconnpp` reads the numbers of projections and the smallest bucket from `BENCH_PROJECTIONS` and `BENCH_BUCKET`, `lccs` reads L and the width from `BENCH_L`
-and `BENCH_WIDTH`, `qalsh` reads c from `BENCH_C`, and `puffinn` its memory in GB from `BENCH_PUFFINN_GB`. The patched programs keep the authors' own command lines, but `dblsh` takes one or more values of beta after the radius, and
+and `BENCH_WIDTH`, `qalsh` reads c from `BENCH_C`, and `puffinn` its memory in GiB from `BENCH_PUFFINN_GB`. The patched programs keep the authors' own command lines, but `dblsh` takes one or more values of beta after the radius, and
 `lshapg` takes the extra arguments described in its `main.cpp`. For `detlsh`, set `BENCH_CPUS` to the number of the CPU that it runs on.
 
 ## Other methods
@@ -44,7 +44,7 @@ and `BENCH_WIDTH`, `qalsh` reads c from `BENCH_C`, and `puffinn` its memory in G
 | HNSW | hnswlib 0.8.0 in `third_party`, [hnsw.cc](drivers/hnsw.cc) | M = 32 and 64, efConstruction 500, ef from 50 to 20,480 |
 | RaBitQ | rabitqlib 0.10.1, [libraries.py](libraries.py) | 4,096 lists, also 2,048 and 1,024, 1, 5 or 9 bits, 8 to 4,096 lists visited, error bound 1.3 to 3.25 |
 | SymphonyQG | rabitqlib 0.10.1, `libraries.py` | degree 32, efConstruction 200, ef from 50 to 20,480 |
-| IVF-PQ | faiss-cpu 1.16.1, `libraries.py` | 4,096 lists, 2 bits per dimension, 8 to 4,096 lists visited, exact distances for 50 to 50,000 points, with and without `--one-table` |
+| IVF-PQ | faiss-cpu 1.16.1, `libraries.py` | 4,096 lists, 2 bits per dimension, 8 to 4,096 lists visited, exact distances for 100 to 50,000 points, with and without `--one-table` |
 | TurboQuant | faiss-cpu 1.16.1, `libraries.py` | 4,096 lists, 2 or 4 bits per dimension, both rotations (`--rotation`), otherwise as IVF-PQ |
 | Vamana | scalable-vs 0.5.1, `libraries.py` | degree 64, window 200 for the construction, alpha = 1.2, search window up to 20,480, 32-bit or 16-bit floats |
 | IVF++, HNSW++ | [gaoj0017/ADSampling](https://github.com/gaoj0017/ADSampling) `0d05ba4`, [adsampling_prep.py](adsampling_prep.py) for the input, [adsampling_ivf.cc](drivers/adsampling_ivf.cc), [adsampling_hnsw.cc](drivers/adsampling_hnsw.cc) | 4,096 lists, M = 32 with efConstruction 500, error bound 2.1, 3 or 4 |

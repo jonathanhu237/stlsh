@@ -36,7 +36,7 @@ ThresholdTable::ThresholdTable(const std::string& folder, const std::string& law
 }
 
 std::vector<float> MismatchScores(int m, int t) {
-  // One of the t strongest directions has |g . z| / |z| = h with the normal density above the median cut s, and it mismatches a point at
+  // One of the t strongest directions has |g . z| / |z| = h with the normal density above the estimated cut s, and it mismatches a point at
   // cosine r with probability P(N(0, 1) > r h / sqrt(1 - r^2)).
   constexpr int kNodes = 256;
   const double s = NormalUpper(double(t) / (2.0 * m));

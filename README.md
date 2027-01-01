@@ -8,7 +8,7 @@ floating-point numbers and adds a margin for rounding to every bound that drops 
 The index holds one bit per point and random direction, the side of the direction on which the point lies. A query picks the directions along which it is
 strongest and counts for every point on how many of them the two lie on different sides. Many differences are evidence that the point is far away. STLSH
 drops a point when a statistical test on this count says, at the level alpha, that the point is farther than the k-th distance found so far. For the
-points that are left, it first checks a lower bound of the distance from a one-byte copy of the point, and it computes the exact distance if the bound
+points that are left, it first checks a lower bound of the distance from a copy of the point with one byte per coordinate, and it computes the exact distance if the bound
 allows it.
 
 ## Build
@@ -49,7 +49,7 @@ stlsh::Searcher searcher(index, options);  // one per thread
 for (const stlsh::Neighbor& hit : searcher.Search(query)) use(hit.id, hit.distance2);
 ```
 
-To answer many queries at once, use a `BatchSearcher`. It reads the signs once for the whole batch, and every query still gets the same guarantee:
+To answer many queries at once, use a `BatchSearcher`. It goes through the signs tile by tile for the whole batch, and every query still gets the same guarantee:
 
 ```cpp
 stlsh::BatchSearcher batch(index, options, threads);

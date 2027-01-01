@@ -39,7 +39,7 @@ After [building](../README.md#build), run these commands from the root of the re
 ```sh
 export OMP_NUM_THREADS=22
 python3 experiments/stlsh.py build <data set> work/<name>-main main           # query time and recall, on the small sets with 12 seeds: --seeds $(seq -s, 401 412)
-python3 experiments/stlsh.py build <data set> work/<name>-curve curve         # the six miss budgets of the figure of time against recall
+python3 experiments/stlsh.py build <data set> work/<name>-curve curve         # the six miss budgets of the figure of time against recall, with 12 seeds on the small sets
 python3 experiments/stlsh.py build <data set> work/<name>-ablation ablation --seeds 401,402 --passes 2   # one part changed at a time, --passes 5 on the small sets
 python3 experiments/fixed_numbers.py <data set> work/<name>-fixed --passes 2  # fixed numbers halved and doubled, --passes 10 on the small sets
 python3 experiments/stlsh.py build <data set> work/<name>-batch batch         # queries per second on batches of 1,000 queries, not in the paper
