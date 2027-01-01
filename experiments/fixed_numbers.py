@@ -24,7 +24,7 @@ OPENING = ("src/query_state.h", "std::max(1. / 1024, 4. * options.k / x.n)", "st
 CHANGES = {
     "stlsh": None,
     "weight-1.5": (WEIGHT, 1.5), "weight-6": (WEIGHT, 6),                      # of a byte of a scattered int8 row in the cost formula
-    "sample-512": (SAMPLE, 512), "sample-2048": (SAMPLE, 2048),                # sample points
+    "sample-512": (SAMPLE, 512), "sample-2048": (SAMPLE, 2048),                # sample points. The estimate fits a sixteenth of them, at most 64, so 512 also halves the fit
     "fit-32": (FIT, 32), "fit-128": (FIT, 128),                                # smallest sample distances in the estimate of the k-th distance
     "groups-32": (GROUPS, 2),                                                  # two neighboring groups become one. The lookup has no room for more than 64
     "opening-half": (OPENING, 2048, 2), "opening-double": (OPENING, 512, 8),  # the opening aims at max(n / 2048, 2 k) and max(n / 512, 8 k) points

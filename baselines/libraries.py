@@ -25,8 +25,8 @@ TurboQuant (Zandieh et al.) gives every coordinate the same Lloyd-Max levels aft
 difference to the centroid: that gave the same recall and took 3 to 4 times as long. The rotation is a product of Hadamard transforms and random signs,
 which takes O(d log d) time per query, or a dense matrix (--rotation dense), which takes O(d^2).
 
---one-table makes Faiss keep one lookup table for all lists of a query (its implementation 11) instead of one table per list. It applies to IVF-PQ and
-TurboQuant.
+--one-table selects implementation 11 of the FastScan search in Faiss. It packs the lookup table once per query instead of once per list and collects the
+results in a reservoir. It applies to IVF-PQ and TurboQuant.
 """
 import argparse
 import itertools

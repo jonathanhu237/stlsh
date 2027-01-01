@@ -13,12 +13,13 @@ A data set is a folder with
 
 The three binary files are little-endian and have no header. `make_dataset.py` writes such a folder from two NumPy arrays and computes the true neighbors. Section 6.1 of the paper names the
 source of every data set. For the four data sets with text queries, the paper uses three such folders with the same points: the evaluation queries, 1,000
-other texts and 100 images that were taken out of the data. For the LSH methods, a folder holds the first 100 queries.
+other texts and 100 images that were taken out of the data. The table on OOD queries has 9,000 more texts as evaluation queries on
+T2I, except for IVF-PQ, and RoarGraph has its own training queries. For the LSH methods, a folder holds the first 100 queries.
 
 ## Protocol
 
 All times in the paper come from one machine, an AMD Ryzen 9 5900X (12 cores, AVX2) with 121 GB of memory that ran nothing else. A query uses one
-thread and an index is built with 22 threads. Every query runs once to warm up and then three times, except in the ablation study (`--passes` below) and for the LSH methods and
+thread. The build times in the paper are with 22 threads, and the indexes of the other LSH methods, whose build times it does not report, are built with one or eight. Every query runs once to warm up and then three times, except in the ablation study (`--passes` below) and for the LSH methods and
 the exact scan (see [baselines](../baselines/README.md#lsh-methods)). Its time is the median, and we report the mean over the queries, with k = 50. A returned point
 counts as correct when its distance is at most the distance of the 50th neighbor. `score.py` computes this from the answer files of all programs.
 
@@ -48,7 +49,7 @@ python3 experiments/score.py <data set> work/<name>-main/*.jsonl              # 
 Every run adds the threshold tables that it needs to `work/tables`. They do not depend on the data, so all data sets share them.
 
 `score.py` prints one line per seed and setting, and every time in the paper is the mean over the seeds. The ablation table divides the mean time of a change by the one of `stlsh` from the same run. Its row on
-random directions takes the fastest of the three numbers of signs, and its last row the slowest of the changes in `fixed_numbers.py`.
+random directions takes the fastest of the three numbers of signs that reach the target, and its last row the slowest of the changes in `fixed_numbers.py`.
 
 The bound behind the guarantee, over many draws of the directions (200 on the small data sets and 100 on the large ones):
 

@@ -63,11 +63,11 @@ def scored(dataset, path, k, first=None):
         if q >= expected:
             continue
         times[setting][q].append(ms)
-        if q not in recall[setting]:
-            if q not in limit:
-                limit[q] = distance(q, truth[q]).max()
-            ids = [i for i in dict.fromkeys(ids[:k]) if 0 <= i < n]
-            recall[setting][q] = min(int((distance(q, ids) <= limit[q]).sum()), k) / k if ids else 0.
+        if q not in limit:
+            limit[q] = distance(q, truth[q]).max()
+        ids = [i for i in dict.fromkeys(ids[:k]) if 0 <= i < n]
+        found = min(int((distance(q, ids) <= limit[q]).sum()), k) / k if ids else 0.
+        recall[setting][q] = min(found, recall[setting].get(q, 1.))  # the lowest of the passes, should they differ
     for setting, per in times.items():
         if len(per) != expected or len({len(ms) for ms in per.values()}) != 1:
             raise SystemExit(f"{path}: answers of setting {setting} are missing")

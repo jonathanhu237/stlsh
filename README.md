@@ -8,7 +8,8 @@ floating-point numbers and adds a margin for rounding to every bound that drops 
 The index holds one bit per point and random direction, the side of the direction on which the point lies. A query picks the directions along which it is
 strongest and counts for every point on how many of them the two lie on different sides. Many differences are evidence that the point is far away. STLSH
 drops a point when a statistical test on this count says, at the level alpha, that the point is farther than the k-th distance found so far. For the
-points that are left, it computes exact distances.
+points that are left, it first checks a lower bound of the distance from a one-byte copy of the point, and it computes the exact distance if the bound
+allows it.
 
 ## Build
 
@@ -55,7 +56,7 @@ stlsh::BatchSearcher batch(index, options, threads);
 const auto answers = batch.Search(queries, count);  // count queries, one after the other
 ```
 
-The coordinates must be finite, and nonzero distances to the mean of the data should lie between 1e-18 and 1e18. In a CMake project, use `add_subdirectory(stlsh)` and link with `stlsh`. All options are in [include/stlsh/stlsh.h](include/stlsh/stlsh.h).
+The coordinates must be finite, the dimension at most 8,256, and nonzero distances to the mean of the data should lie between 1e-18 and 1e18. In a CMake project, use `add_subdirectory(stlsh)` and link with `stlsh`. All options are in [include/stlsh/stlsh.h](include/stlsh/stlsh.h).
 
 For data in files, there is a command line. It builds the index in memory, answers all queries and writes the answers. The first command turns two NumPy
 arrays, one row per point or query, into a data set with the 100 nearest neighbors of every query, and the last one prints the time per query and the recall. The format of a

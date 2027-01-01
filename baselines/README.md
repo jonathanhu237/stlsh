@@ -9,12 +9,13 @@ bash baselines/build.sh work/baselines scan hnsw falconnpp pmlsh detlsh dblsh pu
 Besides the packages of the [main README](../README.md#build), this needs `git`, `make`, `patch` and the headers of Boost (`libboost-dev`).
 
 The patches add timers, print the row numbers of the answers, fix portability problems and, where a line below says so, expose or limit a setting.
-They do not change how a method searches otherwise. The drivers print one line per setting, timed pass and query, which `experiments/score.py` reads.
+They also fix errors that can change the answers: SRS wrote its projections with too few digits and lost points with equal projections, and PUFFINN used
+wrong ends for some ranges of hash values. Otherwise they do not change how a method searches. The drivers print one line per setting, timed pass and query, which `experiments/score.py` reads.
 
 ## LSH methods
 
 All of them run on one thread. A run times each setting once, and so does the exact scan. On MNIST, Trevi and P53 we ran the best settings again,
-three times for each of two random seeds where the program has one. On GIST1M, the times of Falconn++ and the exact scan are the medians of three
+three times for each of two random seeds where the program has one. Where none of them reached a target again, the table has the first run. On GIST1M, the times of Falconn++ and the exact scan are the medians of three
 runs.
 
 | Method | Source and revision | Settings |
@@ -23,7 +24,7 @@ runs.
 | PM-LSH | [Jacyhust/PM-LSH](https://github.com/Jacyhust/PM-LSH) `7dc54ba` | 15 projections, c from 1.1 to 2, beta from 0.002 to 1, alpha1 from 1/e down to 1e-10 |
 | DET-LSH | [WeiJiuQi/DET-LSH](https://github.com/WeiJiuQi/DET-LSH) `f54bcdd` | K = 16, L = 4, leaves of 100 points (the next of 1,000 and 10,000 where that fails to build), beta from 0.005 to 1, no limit on the radius |
 | DB-LSH | [Jacyhust/DB-LSH](https://github.com/Jacyhust/DB-LSH) `9e0f446` | c = 1.5, L = 5, K = 10, beta from 0.001 to 1, the authors' first radius where they give one and 1 otherwise |
-| PUFFINN | [puffinn/puffinn](https://github.com/puffinn/puffinn) `fd86b0d` | independent SimHash tables, no filter, target recall 0.5 to 0.9999, 4 to 32 GB. Two added coordinates turn the distance into an angle. The patch replaces 16-bit vectors by floats and limits the number of tables (`BENCH_PUFFINN_TABLES`, 64 by default) |
+| PUFFINN | [puffinn/puffinn](https://github.com/puffinn/puffinn) `fd86b0d` | independent SimHash tables, no filter, target recall 0.5 to 0.9999, 4 to 32 GB. Two added coordinates turn the distance into an angle. The driver asks for 100 neighbors and keeps the nearest 50. The patch replaces 16-bit vectors by floats and limits the number of tables (`BENCH_PUFFINN_TABLES`, 64 by default) |
 | LCCS-LSH | [1flei/lccs-lsh](https://github.com/1flei/lccs-lsh) `c903e55` | L = 128, the authors' width where they give one and otherwise the median distance between random points, 1 to 8,192 scan steps |
 | QALSH | [HuangQiang/QALSH_Mem](https://github.com/HuangQiang/QALSH_Mem) `c3e92ae` | c from 1.1 to 3, 100 candidates up to all points (`BENCH_CAP`) |
 | SRS | [DBAIWangGroup/SRS](https://github.com/DBAIWangGroup/SRS) `0bdf8aa` | 6 projections, c = 4 with the authors' parameters, c = 1 with 0.3% to all points, and early stopping with probability 0.5 to 0.9999 |
@@ -41,9 +42,9 @@ and `BENCH_WIDTH`, `qalsh` reads c from `BENCH_C`, and `puffinn` its memory in G
 | Exact scan | [scan.cc](drivers/scan.cc) | none |
 | PQR-Search | the faster of two: [pqr.cc](drivers/pqr.cc) with [pqr_build.py](pqr_build.py), our version for AVX2 of arXiv 2611.07579, and the authors' code [suanlab/pqr-search](https://github.com/suanlab/pqr-search) `59ea9a9` | beta = 1 - target, first stage of 128, 256 or all bits, 0 or 1 partition searched exactly |
 | HNSW | hnswlib 0.8.0 in `third_party`, [hnsw.cc](drivers/hnsw.cc) | M = 32 and 64, efConstruction 500, ef from 50 to 20,480 |
-| RaBitQ | rabitqlib 0.10.1, [libraries.py](libraries.py) | 4,096 lists, also 2,048 and 1,024, 1, 5 or 9 bits, 16 to 4,096 lists visited, error bound 1.3 to 3.25 |
+| RaBitQ | rabitqlib 0.10.1, [libraries.py](libraries.py) | 4,096 lists, also 2,048 and 1,024, 1, 5 or 9 bits, 8 to 4,096 lists visited, error bound 1.3 to 3.25 |
 | SymphonyQG | rabitqlib 0.10.1, `libraries.py` | degree 32, efConstruction 200, ef from 50 to 20,480 |
-| IVF-PQ | faiss-cpu 1.16.1, `libraries.py` | 4,096 lists, 2 bits per dimension, 16 to 4,096 lists visited, exact distances for 50 to 50,000 points, with and without `--one-table` |
+| IVF-PQ | faiss-cpu 1.16.1, `libraries.py` | 4,096 lists, 2 bits per dimension, 8 to 4,096 lists visited, exact distances for 50 to 50,000 points, with and without `--one-table` |
 | TurboQuant | faiss-cpu 1.16.1, `libraries.py` | 4,096 lists, 2 or 4 bits per dimension, both rotations (`--rotation`), otherwise as IVF-PQ |
 | Vamana | scalable-vs 0.5.1, `libraries.py` | degree 64, window 200 for the construction, alpha = 1.2, search window up to 20,480, 32-bit or 16-bit floats |
 | IVF++, HNSW++ | [gaoj0017/ADSampling](https://github.com/gaoj0017/ADSampling) `0d05ba4`, [adsampling_prep.py](adsampling_prep.py) for the input, [adsampling_ivf.cc](drivers/adsampling_ivf.cc), [adsampling_hnsw.cc](drivers/adsampling_hnsw.cc) | 4,096 lists, M = 32 with efConstruction 500, error bound 2.1, 3 or 4 |
